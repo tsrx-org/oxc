@@ -2,10 +2,10 @@
   "schemaVersion": 2,
   "generatedBy": "scripts/generate-rust-license-inventory.ts",
   "rootPackages": [
-    "oxc_tsrx_cli@0.24.0",
-    "parser_napi_binding@0.24.0"
+    "oxc_tsrx_cli@0.25.0",
+    "parser_napi_binding@0.25.0"
   ],
-  "cargoLockSha256": "353e949526a015a39fe31bf6f2c3646fb4cdb118713a79771eb8f8e45c427565",
+  "cargoLockSha256": "628bf921742b7503c5f025c9bd5d230f0bf144975d602115c5661f874630ef47",
   "oxcRevision": "5a6e37e5cf895143a5b34050c50109c46e2ae96a",
   "licenseSelectionPolicy": "Each Cargo expression is reviewed; selectedDistributionLicense records the basis used for binary distribution.",
   "packageCount": 235,

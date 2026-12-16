@@ -6,7 +6,7 @@ build dependency closure of the three binaries in `oxc_tsrx_cli` and the
 native addon in `parser_napi_binding`; benchmark and development-only
 dependencies are excluded.
 
-- Cargo.lock SHA-256: `353e949526a015a39fe31bf6f2c3646fb4cdb118713a79771eb8f8e45c427565`
+- Cargo.lock SHA-256: `628bf921742b7503c5f025c9bd5d230f0bf144975d602115c5661f874630ef47`
 - Canonical OXC revision: `5a6e37e5cf895143a5b34050c50109c46e2ae96a`
 - Shipping third-party packages: 235
 - Accepted license policy: `licenses/allowed-rust-license-expressions.json`

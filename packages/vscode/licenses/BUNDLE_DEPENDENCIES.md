@@ -11,7 +11,7 @@ Rolldown resolves these modules from. `lockKey` is the matching
 
 - Bundle: `packages/vscode/dist/extension.bundle.cjs`
 - Bundle SHA-256: `a5750b6edb1dcc87d4c85e4dd997359f49d87572082d021e230245132b20a24e`
-- pnpm-lock.yaml SHA-256: `45eaf16fe4282f3eda8d5f9b26cbbf2f21c6dcb13b663fc1c816588241aac7a4`
+- pnpm-lock.yaml SHA-256: `edf8c75367fe9c19f5969e9e27ec1441a723ca89ce273723d0b50a2ce234a6d2`
 - Bundled third-party packages: 12
 
 Every listed license/copyright text is shipped byte-exactly below
