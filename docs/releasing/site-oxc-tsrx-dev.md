@@ -199,3 +199,26 @@ and verifies every byte against the pin. Three rules now hold:
 A stale pin (engine older than the checkout) still installs, with a warning:
 that was the owner's 2026-08-29 directive and it stands. Only bytes that do not
 match the pin refuse.
+
+### The engine's Rust is pinned
+
+`docs/tools/demo-wasm/rust-toolchain.toml` pins the engine to Rust 1.99.1 with
+the `wasm32-wasip1-threads` target, overriding the repository's floating
+`stable` for this one build. The workflow installs it with
+`rustup toolchain install` run in that folder.
+
+The reason: Rust 1.100 links `crt1-reactor.o` into every WASI `cdylib` on its
+own (rust-lang/rust#161421). `napi-build` 2.3.2, which this tool locks, adds the
+same object again, so the link fails with
+`rust-lld: error: duplicate symbol: _initialize`. That broke every push to
+`main` from 2026-12-16 (runs 49700818303, 49703035957, 49708883847) once the
+runner's `stable` moved from 1.99.1 to 1.100.1.
+
+`napi-build` 2.4.2 and later detect a toolchain that links the object itself and
+skip theirs, but every one of them links the `emnapi` 2 archives
+(`libemnapi-napi-rs-mt.a`), and the repository locks `emnapi`,
+`@emnapi/core` and `@emnapi/runtime` 1.11.2. With `napi-build` 2.7.0 and
+`emnapi` 1.11.2 the link fails on `emnapi_create_env`. Remove the pin when this
+tool moves to `napi-build` 2.4.2 or later together with a stable `emnapi` 2.
+The pinned file sits under `docs/tools/demo-wasm/`, so the engine inputs hash
+already covers it.

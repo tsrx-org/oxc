@@ -168,9 +168,14 @@ jobs:
           echo "WASM cache valid: ${wasm_size} bytes"
           echo "valid=true" >> "${GITHUB_OUTPUT}"
 
-      - name: Install the threaded WASI Rust target
+      # docs/tools/demo-wasm/rust-toolchain.toml pins the engine's Rust and its
+      # threaded WASI target; see docs/releasing/site-oxc-tsrx-dev.md.
+      - name: Install the demo engine's pinned Rust and threaded WASI target
         if: steps.wasm-cache.outputs.cache-hit != 'true' || steps.wasm-valid.outputs.valid != 'true'
-        run: rustup target add wasm32-wasip1-threads
+        working-directory: docs/tools/demo-wasm
+        run: |
+          rustup toolchain install
+          rustup target add wasm32-wasip1-threads
 
       - name: Set up Rust cache
         if: steps.wasm-cache.outputs.cache-hit != 'true' || steps.wasm-valid.outputs.valid != 'true'
