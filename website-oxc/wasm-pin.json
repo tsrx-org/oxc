@@ -1,10 +1,10 @@
 {
-  "tag": "wasm-demo-b69da5a7441e",
-  "inputsHash": "b69da5a7441ec27f02356874ea9873ca90031f8ed99f75639d2be38364c71f1c",
-  "sourceCommit": "3b9c04c0ecfd01064f7dbbaa0f6971234cd2916a",
+  "tag": "wasm-demo-a34a053bcf05",
+  "inputsHash": "a34a053bcf057aed3fd81ecefb06db7edd13b8c439e2ed95cfd7c5c51a9494d2",
+  "sourceCommit": "be09841d6f4571d1089044a946b41a70f5550f94",
   "wasm": {
-    "sha256": "7ea67582849ef1aa2488b23af1634f6057b8164ae7f49cc594abf1378c16737d",
-    "bytes": 8801793
+    "sha256": "63de85b315cfb3b64130415b00dde7b5a1d63cb01d8a6da5d775852698379081",
+    "bytes": 8801857
   },
   "worker": {
     "sha256": "9e8064c5af1619769984b28fe66e5400cdf8b46ab4678f45cdb4f1b5a2441f47",
