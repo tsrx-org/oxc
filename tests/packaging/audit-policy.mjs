@@ -8,18 +8,7 @@
  * against the same package, still fails the gate.
  */
 
-export const acceptedAdvisories = new Map([
-  [
-    // launch-editor <= 2.14.1, carried by every Vite+ release up to 1.0.0. The
-    // existence check it bypasses guards opening a file in an editor from the
-    // Vite dev server's error overlay on Windows; lint, format, and check never
-    // reach it. Every patched Vite+ is 1.1.0 or later, which needs Node 22.18
-    // and is not a supported lane yet (docs/releasing/upgrades.md). Retire this
-    // entry when the supported lanes move to Vite+ 1.1.0 or later.
-    "https://github.com/advisories/GHSA-587h-7wmj-h5pm",
-    "launch-editor fs.existsSync() bypass on Windows (Vite+ <= 1.0.0)",
-  ],
-]);
+export const acceptedAdvisories = new Map([]);
 
 const blocking = new Set(["high", "critical"]);
 

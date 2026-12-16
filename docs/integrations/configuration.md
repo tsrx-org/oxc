@@ -121,7 +121,7 @@ and one type-checker process covers the whole run.
 #### Troubleshooting tsgolint discovery
 
 Type-aware runs need `oxlint-tsgolint` 7.0.2002 or a later 7.0 release.
-`@tsrx/oxc` depends on 7.0.2002 and uses that copy first, so a project on a
+`@tsrx/oxc` depends on 7.0.2009 and uses that copy first, so a project on a
 newer Oxlint can keep its own newer `oxlint-tsgolint` without a conflict. When
 `--type-aware` or `--type-check` fails to start:
 

@@ -64,7 +64,7 @@ test("@tsrx/oxc is the complete public toolchain boundary", async () => {
     "@oxc-project/types": "0.150.0",
     "oxfmt-current": "npm:oxfmt@0.68.0",
     "oxlint-current": "npm:oxlint@1.83.0",
-    "oxlint-tsgolint": "7.0.2002",
+    "oxlint-tsgolint": "7.0.2009",
     pathe: "2.0.3",
     "tinyglobby": "0.2.17",
   });

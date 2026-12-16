@@ -19,35 +19,53 @@ As of 2026-09-18, the release candidate is qualified against:
   source and commit;
 - official Oxlint 1.83.0;
 - official Oxfmt 0.68.0;
-- `oxlint-tsgolint` 7.0.2002;
-- Vite+ 0.3.2 as the tested minimum supported release; and
-- Vite+ 0.3.3 as the pinned current release (raised on 2026-10-14).
+- `oxlint-tsgolint` 7.0.2009 (raised from 7.0.2002 on 2026-12-15);
+- Vite+ 1.5.1 as the tested minimum supported release; and
+- Vite+ 1.10.0 as the pinned current release (raised on 2026-12-15).
 
-Every Vite+ release up to and including 0.3.1 carries the critical advisory
-[GHSA-g8mr-85jm-7xhm](https://github.com/advisories/GHSA-g8mr-85jm-7xhm), so
-0.3.2, the first release without it, is the floor. The supported lanes and the
-clean-install consumer fail on any high or critical `npm audit` finding, which
-keeps an advisory like this one from passing quietly.
+The lanes moved from Vite+ 0.3.2 and 0.3.3 on 2026-12-15 because of two high
+advisories published 2026-12-01 against `vite-plus` and fixed in 1.5.1:
 
-One high advisory is accepted, by URL, in
-[`tests/packaging/audit-policy.mjs`](../../tests/packaging/audit-policy.mjs):
-[GHSA-587h-7wmj-h5pm](https://github.com/advisories/GHSA-587h-7wmj-h5pm),
-published 2026-10-20 against `launch-editor` and every Vite+ release up to
-1.0.0. It bypasses an existence check that guards opening a file in an editor
-from the Vite dev server on Windows, which lint, format, and check never reach.
-Every patched Vite+ is 1.1.0 or later, which is not a supported lane yet (see
-below). Any other high or critical advisory, including a new one against Vite+,
-still fails the gate. The exception goes when the lanes move to Vite+ 1.1.0 or
-later.
+- [GHSA-p79r-mf8q-r78h](https://github.com/advisories/GHSA-p79r-mf8q-r78h)
+  (0.3.3 to 1.5.0): `vp env use --no-install` passes a version string from the
+  registry to a shell.
+- [GHSA-5qr3-w62x-jmwx](https://github.com/advisories/GHSA-5qr3-w62x-jmwx)
+  (up to 1.5.0): Vite+ downloads and runs its pinned pnpm from the registry the
+  project's `.npmrc` names, without checking a digest, on any `vp` command
+  after a fresh install, including `vp lint`.
 
-Vite+ 1.x is not a supported lane yet. It requires Node 22.18 or later, above
-this package's Node 20.19 floor. Vite+ 1.x also stopped passing the project's
-`vite.config` to Oxlint with `-c`, and the canonical Oxlint this package
-delegates ordinary files to only discovers `vite.config.ts` on its own. The lint
-command now finds the Vite config itself when no `-c` arrives and hands it to
-canonical Oxlint, so a `vite.config.mjs` with `overrides`, `extends`, or
-`ignorePatterns` still applies to ordinary files. A test drives the command the
-way Vite+ 1.x does to keep that true.
+Neither is accepted. 1.5.1, the first release without them, is the floor.
+Earlier floors were set the same way: every Vite+ release up to and including
+0.3.1 carries the critical advisory
+[GHSA-g8mr-85jm-7xhm](https://github.com/advisories/GHSA-g8mr-85jm-7xhm). The
+supported lanes and the clean-install consumer fail on any high or critical
+`npm audit` finding, which keeps an advisory like these from passing quietly.
+
+[`tests/packaging/audit-policy.mjs`](../../tests/packaging/audit-policy.mjs)
+holds the reviewed exceptions, by URL, and is empty. The one it held,
+[GHSA-587h-7wmj-h5pm](https://github.com/advisories/GHSA-587h-7wmj-h5pm)
+against `launch-editor` in every Vite+ up to 1.0.0, retired when the lanes
+moved past 1.1.0.
+
+The `oxlint-tsgolint` pin moved with the lanes. Official Oxlint 1.97.0, which
+Vite+ 1.10.0 depends on, requires `oxlint-tsgolint` 7.0.2008 or later as a
+peer. With the older pin at the top of `node_modules`, npm installs a second
+Oxlint inside `node_modules/vite-plus/node_modules`, which Vite+ 1.10 resolves
+before the project's own copy and which `oxc-tsrx setup` does not replace, so
+`vp lint` silently skipped `.tsrx` files. The native adapter still accepts any
+7.0 release from 7.0.2002 on.
+
+Vite+ 1.x requires Node 22.18 or later (`^22.18.0 || ^24.11.0 || >=26.0.0`).
+This package still supports `^20.19.0 || >=22.12.0`, so the Vite+ lanes run on
+Node 24, and the product-floor jobs on Node 20.19.0 and 22.12.0 run
+`pnpm run test:floor`, which is `pnpm test` without the two files that drive
+the installed Vite+ (`tests/vite/vite-plus-commands.test.mjs` and
+`tests/vite/vite-plus-type-aware.test.mjs`). Vite+ 1.x also stopped passing the
+project's `vite.config` to Oxlint with `-c`, and the canonical Oxlint this
+package delegates ordinary files to only discovers `vite.config.ts` on its own.
+The lint command finds the Vite config itself when no `-c` arrives and hands it
+to canonical Oxlint, so a `vite.config.mjs` with `overrides`, `extends`, or
+`ignorePatterns` still applies to ordinary files.
 
 Vite+ 0.1.20 is retained only as an isolated non-blocking Markless compatibility
 control. It has published dependency advisories addressed in later Vite+

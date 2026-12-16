@@ -10,7 +10,9 @@ not this package. `@tsrx/oxc` does the other job, checking your code rather than
 running it, so `vp lint`, `vp fmt`, and `vp check --fix` read `.tsrx` instead of
 skipping past it.
 
-Five steps, one command each.
+Five steps, one command each. They are tested on Vite+ 1.5.1 and 1.10.0. Vite+
+1.x needs Node 22.18 or later, although `@tsrx/oxc` on its own still runs on
+Node 20.19.
 
 ## 1. Get the `vp` command
 

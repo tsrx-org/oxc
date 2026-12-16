@@ -11,7 +11,7 @@ const fixtureRoot = join(root, "tests/fixtures/vite/toolchain");
 const lintBin = process.env.OXC_TSRX_LINT_BIN ?? join(root, "target/release/oxc-tsrx");
 const formatBin = process.env.OXC_TSRX_FORMAT_BIN ?? join(root, "target/release/oxc-tsrx");
 const versions = [
-  { label: "current", packageName: "vite-plus-current", version: "0.3.3" },
+  { label: "current", packageName: "vite-plus-current", version: "1.10.0" },
 ];
 
 function run(command, args, options) {
@@ -129,7 +129,7 @@ for (const version of versions) {
 // to hand the config it discovered to the ordinary-file half as well, or the
 // authored `extends`, `overrides`, and `ignorePatterns` silently stop applying
 // to every file that is not `.tsrx`. These drive the bridge the way each host
-// does, so no Vite+ 1.x install is needed to hold the line.
+// does, so both invocations stay covered whichever Vite+ is installed.
 async function runBridgeLint(project, args) {
   const bridge = join(project, "node_modules/@tsrx/oxc/bin/oxlint");
   return run(process.execPath, [bridge, ...args], {
