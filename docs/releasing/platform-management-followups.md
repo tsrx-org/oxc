@@ -176,7 +176,7 @@ different Rust versions.
 | --- | --- | --- |
 | Linux | `ubuntu-22.04`, `ubuntu-22.04-arm` (`:42-60`) | `ubuntu-24.04` (`:29`, `:145`) |
 | Windows | `windows-2025`, `windows-11-arm` (`:66-71`) | `windows-latest` (`:147`) |
-| macOS | `macos-14`, `macos-15-intel` (`:30-36`) | `macos-latest` (`:149`) |
+| macOS | `macos-15`, `macos-15-intel` (`:30-36`) | `macos-latest` (`:149`) |
 | Rust | `1.95.0` (`:112-113`), `1.97.0` in the assemble job (`:249-253`) | `1.95.0` (`:174-178`) and `1.97.0` (`:43`) |
 
 **Which half of this is deliberate.** The Linux difference is a decision, not an

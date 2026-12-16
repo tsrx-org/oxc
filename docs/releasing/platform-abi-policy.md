@@ -11,7 +11,7 @@ ABI.
 
 | npm package suffix | Rust target | Build runner | npm selector | VSIX target |
 | --- | --- | --- | --- | --- |
-| `darwin-arm64` | `aarch64-apple-darwin` | `macos-14` arm64 | `darwin` / `arm64` | `darwin-arm64` |
+| `darwin-arm64` | `aarch64-apple-darwin` | `macos-15` arm64 | `darwin` / `arm64` | `darwin-arm64` |
 | `darwin-x64` | `x86_64-apple-darwin` | `macos-15-intel` | `darwin` / `x64` | `darwin-x64` |
 | `linux-arm64-gnu` | `aarch64-unknown-linux-gnu` | `ubuntu-22.04-arm` | `linux` / `arm64` / `glibc` | `linux-arm64` |
 | `linux-x64-gnu` | `x86_64-unknown-linux-gnu` | `ubuntu-22.04` | `linux` / `x64` / `glibc` | `linux-x64` |
