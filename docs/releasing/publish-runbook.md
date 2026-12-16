@@ -92,6 +92,16 @@ Everything below this section is about npm. This section is about the step
 before it: moving the repository to a new version, tagging it, and putting a
 GitHub Release on the tag. Nothing here publishes anything.
 
+> **Manual Release has not been used since 0.10.0.** It pushes the release
+> commit straight to `main`, which branch protection now refuses. Releases
+> since then run the same steps by hand on a `release-vX.Y.0` branch: `bumpp`
+> on the root manifest, `node scripts/sync-version.ts`, `cargo update -w`,
+> `pnpm install --lockfile-only`, a relock of `docs/tools/demo-wasm` and
+> `docs/tools/projection-dump`, then `pnpm run licenses:generate`. That branch
+> merges through a pull request, the release commit is tagged, and
+> `release-candidate.yml` runs on the tag. The workflow below remains the
+> reference for what each step does and in what order.
+
 Dispatch **Manual Release** (`.github/workflows/manual-release.yml`) from the
 default branch. It takes three inputs:
 
@@ -110,7 +120,7 @@ it again in `release` mode.
 about thirty, so the workflow runs `bumpp` on the root manifest only and then
 hands the rest to `scripts/sync-version.ts`.
 
-`sync-version.mjs` propagates the root version to 76 declared locations across
+`sync-version.ts` propagates the root version to 78 declared locations across
 26 files: the eight `@tsrx/oxc-*` pins in `packages/toolchain`, the two
 `@tsrx/oxc` pins in `packages/tsrx-core-compat` and `packages/vscode`, the three
 package manifests' own `version` fields, the Cargo workspace version,
