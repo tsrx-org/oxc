@@ -125,6 +125,11 @@ Everything runs on the in-memory buffer, and code actions never touch disk.
 Broken syntax publishes a `parse-error` rather than stale results, formatting it
 returns no edit, and the next valid edit restores normal diagnostics.
 
+The folder you open does not need a `package.json`. From 0.25.0, when there is
+none at or above it, for example a parent folder holding `frontend/` and
+`backend/`, the server uses the project that installed `@tsrx/oxc` and logs a
+line naming that project.
+
 ## Your own JavaScript rules in the editor
 
 If your `.oxlintrc.json` declares `jsPlugins`, those rules run on `.tsrx` in the

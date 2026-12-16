@@ -13,11 +13,11 @@ for the linked Rust/OXC binary distribution it ships.
 
 This package's npm dependencies are:
 
-- `@oxc-project/types` 0.140.0, MIT licensed and maintained by the OXC project,
+- `@oxc-project/types` 0.150.0, MIT licensed and maintained by the OXC project,
   for the parser declaration surface.
-- `oxlint` 1.74.0, which ordinary linting delegates to unchanged.
-- `oxfmt` 0.59.0, which ordinary formatting delegates to unchanged.
-- `oxlint-tsgolint` 0.24.0, for type-aware linting.
+- `oxlint` 1.83.0, which ordinary linting delegates to unchanged.
+- `oxfmt` 0.68.0, which ordinary formatting delegates to unchanged.
+- `oxlint-tsgolint` 7.0.2009, for type-aware linting.
 - `tinyglobby` 0.2.17, MIT licensed, for file discovery.
 
 Those packages retain their own license and notice files when installed.
