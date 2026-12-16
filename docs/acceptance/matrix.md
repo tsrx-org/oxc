@@ -31,7 +31,9 @@ Neither run publishes or deploys anything.
 
 The Vite+ row records the 2026-07-16 run. On 2026-10-14 the supported lanes
 moved to Vite+ 0.3.2 and 0.3.3, because every release up to 0.3.1 carries the
-critical advisory GHSA-g8mr-85jm-7xhm. The current lane proof is
+critical advisory GHSA-g8mr-85jm-7xhm. On 2026-12-15 they moved to Vite+ 1.5.1
+and 1.10.0, because every release up to 1.5.0 carries the high advisory
+GHSA-5qr3-w62x-jmwx. The current lane proof is
 [`vite-plus-matrix-report.json`](../../tests/packaging/vite-plus-matrix-report.json).
 The clean-room report predates the change.
 

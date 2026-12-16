@@ -8,7 +8,7 @@
  * `oxfmt` package names. The provider-discovery route, where Vite+ is asked to
  * reach a wrapper it did not install, is a separate lane in
  * tests/packaging/vite-plus-provider.test.mjs. That lane also records the
- * `"oxlint": "=1.83.0"` exact pin that bounds what Vite+ 0.3.3 can resolve.
+ * exact `oxlint` pin that bounds what an installed Vite+ can resolve.
  */
 
 import assert from "node:assert/strict";
@@ -28,8 +28,8 @@ import { startLocalRegistry } from "./local-registry.mjs";
 const root = resolve(import.meta.dirname, "../..");
 const npm = process.platform === "win32" ? "npm.cmd" : "npm";
 const supportedLanes = [
-  { name: "minimum", vitePlusVersion: "0.3.2" },
-  { name: "current", vitePlusVersion: "0.3.3" },
+  { name: "minimum", vitePlusVersion: "1.5.1" },
+  { name: "current", vitePlusVersion: "1.10.0" },
 ];
 const legacyLane = { name: "legacy", vitePlusVersion: "0.1.20" };
 const legacyMode = process.env.OXC_TSRX_VITE_PLUS_LEGACY;
@@ -568,8 +568,8 @@ test(
         },
         policy: {
           legacy: "0.1.20 isolated opt-in control; not supported for new installs",
-          minimum: "0.3.2",
-          current: "0.3.3",
+          minimum: "1.5.1",
+          current: "1.10.0",
           next: "advisory only until published and separately qualified",
         },
         lanes: results,

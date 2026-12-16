@@ -168,10 +168,12 @@ jobs:
           cargo build --release --locked -p oxc_tsrx_cli --bins
           "$TSRX_SCRIPT_NODE" scripts/build-parser-native.ts
 
+      # Vite+ 1.x needs Node 22.18 or later, so the floor skips the tests that run it;
+      # the correctness and supported-vite-plus jobs run them on Node 24.
       - name: Test the published-product floor
         shell: bash
         run: |
-          pnpm test
+          pnpm run test:floor
           pnpm run test:packaging:unit:floor
           pnpm run test:parser-api
 
@@ -337,7 +339,7 @@ jobs:
         run: pnpm run test:packaging:unit
 
   supported-vite-plus:
-    name: Clean install / Vite+ 0.3.2 and 0.3.3
+    name: Clean install / Vite+ 1.5.1 and 1.10.0
     runs-on: ubuntu-24.04
     timeout-minutes: 50
     steps:

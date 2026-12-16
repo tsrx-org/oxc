@@ -1,14 +1,14 @@
 {
   "schemaVersion": 1,
-  "startedAt": "2026-11-05T14:56:17.941Z",
-  "completedAt": "2026-11-05T14:56:52.274Z",
+  "startedAt": "2026-12-16T02:02:03.315Z",
+  "completedAt": "2026-12-16T02:02:17.108Z",
   "host": {
     "platform": "darwin",
     "arch": "arm64",
     "rustTarget": "aarch64-apple-darwin"
   },
   "install": {
-    "packageManager": "npm 11.19.1",
+    "packageManager": "npm 12.0.1",
     "ignoreScripts": true,
     "environmentOverrides": false,
     "oneDirectTsrxPackage": true,
@@ -18,15 +18,15 @@
     "toolchain": {
       "name": "@tsrx/oxc",
       "version": "0.24.0",
-      "integrity": "sha512-P+E1qvimUW1DdoQE8uHyZ44U2xVDugYkDn3xsTnbw7eYP/tTrHuFGLIjKZr5tSw7wPvj4deMO9BKmGtbMAFdpg=="
+      "integrity": "sha512-Ry3+ct4Ca1acwdzWPG8iqIZero5IpeG756lkdNRdkVld6zGD/3eB4Log95dU5cKEMPHIaZJlhy8jykQJFObZPQ=="
     },
     "native": {
       "name": "@tsrx/oxc-darwin-arm64",
       "version": "0.24.0",
       "target": "aarch64-apple-darwin",
-      "integrity": "sha512-L7ykLzh6pNw5SxcO7MMcvd2lrx2OifWrOjq7sBYweROC+3/rXylhem1h0yYdLyoRhIdEvk3nW8qfuxqnYFdxCA=="
+      "integrity": "sha512-OYl2IEe5LVSYIxII1R6mGogEz2k9cb/dNU6D9fxkwQji6ObXio/ejtgvce9aJ+B+Ea2wXUL3+hAB5QrtapFvIw=="
     },
-    "vitePlus": "0.3.3"
+    "vitePlus": "1.10.0"
   },
   "resolutions": {
     "lint": "node_modules/@tsrx/oxc-darwin-arm64/bin/oxc-tsrx",
@@ -36,14 +36,12 @@
   "audit": {
     "info": 0,
     "low": 0,
-    "moderate": 4,
-    "high": 1,
+    "moderate": 0,
+    "high": 0,
     "critical": 0,
-    "total": 5
+    "total": 0
   },
-  "acceptedAdvisories": [
-    "https://github.com/advisories/GHSA-587h-7wmj-h5pm"
-  ],
+  "acceptedAdvisories": [],
   "assertions": {
     "mixedLintAuthoredDiagnostics": true,
     "mixedFormatCheckWriteCheck": true,
