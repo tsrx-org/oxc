@@ -619,21 +619,31 @@ function installingProjectRoots() {
 
 async function discoverProviderIndex(cwd, report) {
   try {
-    const root = await findProjectRoot(cwd);
-    let index = await discoverProviders({ root });
-    if (index.providers.length === 0) {
+    let root = null;
+    let rootError = null;
+    try {
+      root = await findProjectRoot(cwd);
+    } catch (error) {
+      rootError = error;
+    }
+    let index = root === null ? null : await discoverProviders({ root });
+    if (index === null || index.providers.length === 0) {
       for (const candidate of installingProjectRoots()) {
         if (candidate === root) continue;
         const nested = await discoverProviders({ root: candidate });
         if (nested.providers.length === 0) continue;
         report(
-          `the opened folder ${root} declares no language provider, so discovery ` +
-            `used the project that installed this package instead: ${candidate}`,
+          root === null
+            ? `the opened folder ${cwd} has no package.json at or above it, so discovery ` +
+                `used the project that installed this package instead: ${candidate}`
+            : `the opened folder ${root} declares no language provider, so discovery ` +
+                `used the project that installed this package instead: ${candidate}`,
         );
         index = nested;
         break;
       }
     }
+    if (index === null) throw rootError;
     for (const diagnostic of index.diagnostics) {
       report(`${diagnostic.severity}: ${diagnostic.message}`);
     }

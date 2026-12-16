@@ -1,11 +1,13 @@
 import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { existsSync } from "node:fs";
+import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from "node:fs/promises";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { dirname, join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import test from "node:test";
+import { applyTextEdits, LspClient, pathToFileUri } from "./lsp-client.mjs";
 import {
   createOxlintLspMultiplexer,
   isProviderDocumentMessage,
@@ -720,6 +722,70 @@ test("the real entry point discovers the index and still starts only canonical O
 
   canonical.emit("close", 0, null);
   assert.equal(await finished, 0);
+});
+
+test("a folder with no package.json above it still formats .tsrx through the installing project", async (context) => {
+  // tsrx-org/oxc#240. The editor opened a plain folder and the package lives in
+  // `frontend/`; with no project root the session used to serve no `.tsrx`.
+  const require = createRequire(join(toolchainRoot, "dist/oxlint-lsp-multiplexer.js"));
+  try {
+    require.resolve("oxlint-current/package.json");
+  } catch {
+    context.skip("the canonical Oxlint delegate is not installed");
+    return;
+  }
+
+  const opened = await realpath(await mkdtemp(join(tmpdir(), "oxc-tsrx-lsp-bare-")));
+  context.after(() => rm(opened, { recursive: true, force: true }));
+  for (let directory = opened; ; directory = dirname(directory)) {
+    assert.equal(existsSync(join(directory, "package.json")), false, `${directory}/package.json`);
+    if (dirname(directory) === directory) break;
+  }
+  const frontend = join(opened, "frontend");
+  await mkdir(join(frontend, "node_modules/@tsrx"), { recursive: true });
+  await writeFile(
+    join(frontend, "package.json"),
+    `${JSON.stringify({ name: "frontend", private: true, devDependencies: { "@tsrx/oxc": "0.24.0" } })}\n`,
+  );
+  await symlink(toolchainRoot, join(frontend, "node_modules/@tsrx/oxc"), "dir");
+  const sourcePath = join(frontend, "Hello.tsrx");
+  const source = "export function Hello( ) @{ <p>Hello</p> }\n";
+  await writeFile(sourcePath, source);
+
+  const client = new LspClient(process.execPath, {
+    args: [join(frontend, "node_modules/@tsrx/oxc/bin/oxlint"), "--lsp"],
+    cwd: opened,
+    env: {
+      ...process.env,
+      OXC_TSRX_LSP_BIN: resolve(
+        process.env.OXC_TSRX_LSP_BIN ?? join(repositoryRoot, "target/release/oxc-tsrx"),
+      ),
+    },
+  });
+  try {
+    const rootUri = pathToFileUri(opened);
+    await client.initialize(rootUri, [
+      { workspaceUri: rootUri, options: { fmt: { experimental: true } } },
+    ]);
+    const uri = pathToFileUri(sourcePath);
+    client.notify("textDocument/didOpen", {
+      textDocument: { uri, languageId: "tsrx", version: 1, text: source },
+    });
+    const edits = await client.request(
+      "textDocument/formatting",
+      { textDocument: { uri }, options: { tabSize: 2, insertSpaces: true } },
+      10000,
+    );
+    assert.ok(Array.isArray(edits) && edits.length > 0, `${JSON.stringify(edits)}\n${client.stderr}`);
+    assert.equal(
+      applyTextEdits(source, edits),
+      "export function Hello() @{\n  <p>Hello</p>;\n}\n",
+    );
+    assert.match(client.stderr, /has no package\.json at or above it, so discovery used the project/u);
+    assert.doesNotMatch(client.stderr, /continuing with canonical Oxlint only/u);
+  } finally {
+    client.terminate();
+  }
 });
 
 test("a project's own official Oxlint is the canonical upstream when the launcher says so", async (context) => {
