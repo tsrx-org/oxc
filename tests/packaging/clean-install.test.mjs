@@ -129,7 +129,7 @@ test("untouched tarballs run the complete supported workflow from an empty consu
     type: "module",
     dependencies: {
       "@tsrx/oxc": "0.24.0",
-      "vite-plus": "0.3.3",
+      "vite-plus": "1.10.0",
     },
   };
   await writeFile(join(consumer, "package.json"), `${JSON.stringify(packageJson, null, 2)}\n`);
