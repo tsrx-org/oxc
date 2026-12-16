@@ -27,7 +27,7 @@ jobs:
         include:
           - target: aarch64-apple-darwin
             package_suffix: darwin-arm64
-            runner: macos-14
+            runner: macos-15
             expected_platform: darwin
             expected_arch: arm64
             macos_deployment_target: "11.0"
