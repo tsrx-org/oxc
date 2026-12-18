@@ -109,31 +109,35 @@ function acceptsWithoutTsrxText(parser, filename, source, result) {
   }
 }
 
-function ordinaryParserOptions(lang) {
+function ordinaryParserOptions(lang, astType) {
   return Object.freeze({
     lang,
     sourceType: "module",
-    astType: "js",
+    astType,
     preserveParens: false,
     showSemanticErrors: true,
   });
 }
 
-const TYPESCRIPT_PARSER_OPTIONS = ordinaryParserOptions("ts");
-const TYPESCRIPT_REACT_PARSER_OPTIONS = Object.freeze({
-  ...ordinaryParserOptions("tsx"),
-  astType: "ts",
-});
-const TYPESCRIPT_DEFINITION_PARSER_OPTIONS = ordinaryParserOptions("dts");
+// TypeScript files take the TypeScript-shaped tree, as `@tsrx/core` gives them: the JavaScript
+// shape drops `importKind`, `exportKind`, and type annotations (tsrx-org/oxc#246). JavaScript
+// files keep the TypeScript grammar, for its semantic errors, with the JavaScript shape.
+const TYPESCRIPT_PARSER_OPTIONS = ordinaryParserOptions("ts", "ts");
+const TYPESCRIPT_REACT_PARSER_OPTIONS = ordinaryParserOptions("tsx", "ts");
+const TYPESCRIPT_DEFINITION_PARSER_OPTIONS = ordinaryParserOptions("dts", "ts");
+const JAVASCRIPT_PARSER_OPTIONS = ordinaryParserOptions("ts", "js");
 
 // `@tsrx/core` keeps each parenthesized expression as a `ParenthesizedExpression` node when the
 // caller passes `preserveParens: true`, whatever the file's extension (tsrx-org/oxc#200). The TSRX
 // lane always parses with parentheses kept; an ordinary lane parses with this copy of its options.
 // The lane's own options object stays the selected one, so the identity checks below still hold.
 const PRESERVED_PARENS_PARSER_OPTIONS = new Map(
-  [TYPESCRIPT_PARSER_OPTIONS, TYPESCRIPT_REACT_PARSER_OPTIONS, TYPESCRIPT_DEFINITION_PARSER_OPTIONS].map(
-    (options) => [options, Object.freeze({ ...options, preserveParens: true })],
-  ),
+  [
+    TYPESCRIPT_PARSER_OPTIONS,
+    TYPESCRIPT_REACT_PARSER_OPTIONS,
+    TYPESCRIPT_DEFINITION_PARSER_OPTIONS,
+    JAVASCRIPT_PARSER_OPTIONS,
+  ].map((options) => [options, Object.freeze({ ...options, preserveParens: true })]),
 );
 
 function nativeParserOptions(options, preserveParens) {
@@ -172,7 +176,7 @@ function parserOptions(filename, eagerTsrx = false) {
     pathname.endsWith(".mjs") ||
     pathname.endsWith(".cjs")
   ) {
-    return TYPESCRIPT_PARSER_OPTIONS;
+    return JAVASCRIPT_PARSER_OPTIONS;
   }
   return eagerTsrx ? EAGER_PARSER_OPTIONS : PARSER_OPTIONS;
 }

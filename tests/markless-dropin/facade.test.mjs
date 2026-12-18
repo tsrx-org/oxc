@@ -168,6 +168,93 @@ test("parseModule sends generated JavaScript through OXC's TypeScript-compatible
   ]);
 });
 
+// The ordinary TypeScript and declaration lanes build the TypeScript-shaped tree, which keeps
+// `importKind`, `exportKind`, and type annotations; JavaScript keeps the JavaScript-shaped tree
+// (tsrx-org/oxc#246).
+test("#246: TypeScript and declaration files parse with the TypeScript-shaped tree", () => {
+  const calls = [];
+  const api = createTsrxCoreCompat({
+    parseSync(...args) {
+      calls.push(args);
+      return { program: makeProgram(), comments: [], errors: [] };
+    },
+  });
+  const expected = {
+    "src/items.ts": "ts",
+    "src/items.mts": "ts",
+    "src/items.cts": "ts",
+    "src/items.d.ts": "dts",
+    "src/items.d.mts": "dts",
+    "src/items.d.cts": "dts",
+  };
+
+  for (const filename of Object.keys(expected)) {
+    api.parseModule('import type { Item } from "./items"; export type { Item };', filename);
+  }
+  assert.deepEqual(
+    calls.map(([filename, , options]) => [filename, options]),
+    Object.entries(expected).map(([filename, lang]) => [
+      filename,
+      {
+        lang,
+        sourceType: "module",
+        astType: "ts",
+        preserveParens: false,
+        showSemanticErrors: true,
+      },
+    ]),
+  );
+});
+
+test("#246: JavaScript files keep the JavaScript-shaped tree", () => {
+  const calls = [];
+  const api = createTsrxCoreCompat({
+    parseSync(...args) {
+      calls.push(args);
+      return { program: makeProgram(), comments: [], errors: [] };
+    },
+  });
+
+  for (const filename of ["src/items.js", "src/items.mjs", "src/items.cjs"]) {
+    api.parseModule("export const answer = 42;", filename);
+  }
+  assert.equal(calls.length, 3);
+  for (const [, , options] of calls) {
+    assert.deepEqual(options, {
+      lang: "ts",
+      sourceType: "module",
+      astType: "js",
+      preserveParens: false,
+      showSemanticErrors: true,
+    });
+  }
+});
+
+test("#246: preserveParens reaches the TypeScript, declaration, and JavaScript lanes", () => {
+  const calls = [];
+  const api = createTsrxCoreCompat({
+    parseSync(...args) {
+      calls.push(args);
+      return { program: makeProgram(), comments: [], errors: [] };
+    },
+  });
+
+  for (const filename of ["src/items.ts", "src/items.d.ts", "src/items.js"]) {
+    api.parseModule("export const answer = (42);", filename, { preserveParens: true });
+  }
+  assert.deepEqual(
+    calls.map(([filename, , options]) => [filename, options]),
+    [
+      ["src/items.ts", "ts", "ts"],
+      ["src/items.d.ts", "dts", "ts"],
+      ["src/items.js", "ts", "js"],
+    ].map(([filename, lang, astType]) => [
+      filename,
+      { lang, sourceType: "module", astType, preserveParens: true, showSemanticErrors: true },
+    ]),
+  );
+});
+
 test("the successful no-comment path adds source locations without materializing comments", () => {
   const program = makeProgram();
   let commentsGetterReads = 0;
