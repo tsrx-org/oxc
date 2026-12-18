@@ -3,11 +3,15 @@
 > **Status (2026-09-02):** `oxc.tsrx.dev` is live and canonical. The old
 > `compiled.run/oxc-tsrx` location is kept as a **permanent redirect**: the
 > compiled.run build sets `redirectTo` in `docs/site.config.mjs`, `docs/build.mjs`
-> writes matching `redirects` into that artifact's `vercel.json`, and the
-> `deploy` job in `.github/workflows/site-artifact.yml` proves the 308 instead of
-> the page. Only `/oxc-tsrx` and its subpaths are redirected; the compiled.run
-> root and `/guessless` are unaffected. The rest of this document describes the
-> original hand-off and remains accurate for how the two deploys are wired.
+> writes matching `redirects` into that artifact's `vercel.json`. Only
+> `/oxc-tsrx` and its subpaths are redirected; the compiled.run root and
+> `/guessless` are unaffected.
+>
+> `.github/workflows/site-artifact.yml` no longer deploys `compiled.run`: it
+> still builds and uploads the compiled.run artifact, but its only deploy job is
+> `deploy-tsrx-dev`, and oxc.tsrx.dev is the only site this repository
+> publishes. The rest of this document describes the original hand-off and
+> remains accurate for how the oxc.tsrx.dev deploy is wired.
 
 This is a hand-off document. Every step below needs access this repository's
 maintainers do not have: the `tsrx.dev` DNS zone and the TSRX Vercel team.
@@ -150,24 +154,18 @@ the WebAssembly engine rather than the static fallback.
 
 ## Turning it off
 
-Delete either repository variable. The next push builds and deploys only
-`compiled.run/oxc-tsrx`, exactly as before.
+Delete either repository variable. On the next push the workflow builds the
+site and deploys nothing.
 
 ## Also outstanding after a repository transfer
 
 Moving this repository to a new owner does not carry its Actions configuration
-with it. The **existing** `compiled.run/oxc-tsrx` deploy path depends on a
-`production` GitHub environment holding a `VERCEL_TOKEN` secret, and on the
-`VERCEL_ORG_ID` / `VERCEL_PROJECT_ID` values hardcoded in the `deploy` job of
-`.github/workflows/site-artifact.yml`. That environment and secret have to be
-recreated by whoever holds the compiled.run Vercel project, or the site stops
-updating silently — the job is gated on the repository name and will simply not
-run. See [external account prerequisites](external-prerequisites.md) for the
-full list of accounts, tokens, and identities a transfer has to re-establish.
-
-The two publications are independent by design: neither deploy job depends on
-the other, and either can be broken, disabled, or removed without affecting the
-other.
+with it. The `TSRX_VERCEL_ORG_ID` / `TSRX_VERCEL_PROJECT_ID` variables and the
+`TSRX_VERCEL_TOKEN` secret above have to be recreated in the new repository's
+settings, or the oxc.tsrx.dev deploy is skipped. The workflow no longer deploys
+`compiled.run/oxc-tsrx` and holds no credential for it. See
+[external account prerequisites](external-prerequisites.md) for the full list
+of accounts, tokens, and identities a transfer has to re-establish.
 
 ## How the playground engine reaches oxc.tsrx.dev
 

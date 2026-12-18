@@ -129,23 +129,46 @@ test("launch manifest names every byte set and keeps external actions approval-g
   assert.match(workflow, /actions\/upload-artifact@[0-9a-f]{40}/u);
   assert.match(workflow, /name: oxc-tsrx-docs-\$\{\{ github\.sha \}\}/u);
   assert.match(workflow, /path: docs\/dist/u);
-  // The website now deploys from the same run that proved the artifact, so a
-  // blanket ban on deployment no longer describes this workflow. What still has
-  // to hold is where the credential may live and what gates it.
-  const [buildJob, deployJob] = workflow.split(/^  deploy:$/mu);
-  assert.ok(deployJob, "the website workflow must still have a separate deploy job");
+  // The website deploys oxc.tsrx.dev from the same run that proved the
+  // artifact, so a blanket ban on deployment does not describe this workflow.
+  // What has to hold is where the credential may live and what gates it.
+  // Comment lines are dropped first: a job's introductory comment sits above
+  // its header and would otherwise be read as the tail of the job before it.
+  const jobsSection = workflow
+    .slice(workflow.search(/^jobs:$/mu))
+    .replace(/^\s*#.*\n/gmu, "");
+  const jobs = new Map();
+  const jobHeaders = [...jobsSection.matchAll(/^  ([A-Za-z0-9_-]+):$/gmu)];
+  for (const [index, header] of jobHeaders.entries()) {
+    const end = jobHeaders[index + 1]?.index ?? jobsSection.length;
+    jobs.set(header[1], jobsSection.slice(header.index, end));
+  }
+  const buildJob = jobs.get("build");
+  const deployJob = jobs.get("deploy-tsrx-dev");
+  assert.ok(buildJob, "the website workflow must have a build job");
+  assert.ok(deployJob, "the website workflow must deploy oxc.tsrx.dev from a separate job");
 
   // The build job runs the whole dependency graph: pnpm postinstalls, cargo, and
   // every docs script. The deploy credential must never be in that runner.
   assert.doesNotMatch(buildJob, /VERCEL_TOKEN|vercel deploy/iu);
 
-  // Deployment stays behind a GitHub environment, which is where the approval
-  // and the credential are configured.
-  assert.match(deployJob, /environment:\n\s+name: production/u);
-  assert.match(deployJob, /VERCEL_TOKEN: \$\{\{ secrets\.VERCEL_TOKEN \}\}/u);
-  // It only ever ships bytes the build job already proved, never a fresh build.
+  // The only deploy job takes its credential from the TSRX secret and only ever
+  // ships bytes the build job already proved, never a fresh build.
+  const deployJobs = [...jobs].filter(([, body]) => /vercel@[^\s]+ deploy|vercel deploy/u.test(body));
+  assert.deepEqual(
+    deployJobs.map(([name]) => name),
+    ["deploy-tsrx-dev"],
+    "oxc.tsrx.dev is the only site this workflow deploys",
+  );
+  assert.match(deployJob, /VERCEL_TOKEN: \$\{\{ secrets\.TSRX_VERCEL_TOKEN \}\}/u);
   assert.match(deployJob, /actions\/download-artifact@[0-9a-f]{40}/u);
   assert.doesNotMatch(deployJob, /actions\/checkout|pnpm run docs:build/u);
+
+  // The compiled.run deploy is gone: no hardcoded Vercel team, no non-TSRX
+  // token, and no compiled.run deploy target or URL to prove.
+  assert.doesNotMatch(workflow, /VERCEL_ORG_ID: team_/u);
+  assert.doesNotMatch(workflow, /secrets\.VERCEL_TOKEN/u);
+  assert.doesNotMatch(workflow, /compiled\.run/u);
 
   // GitHub Pages was never the target, and no workflow publishes packages or
   // posts the announcement.

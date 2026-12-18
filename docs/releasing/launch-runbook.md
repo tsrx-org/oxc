@@ -105,14 +105,17 @@ Obtain this exact approval:
 > Approve Vercel production deployment of OXC for TSRX 0.1.0 from COMMIT_SHA
 > and website artifact run SITE_RUN_ID.
 
-After approval, deploy through the `production` GitHub environment on that same
-website-artifact run. The deploy job is deliberately separate from the build
-job: it checks the repository out at no point and runs no build, it only
-downloads the artifact the build already proved and hands those exact bytes to
-Vercel, so the deploy credential is never present in the runner that executed
-pnpm postinstalls, cargo, and the docs scripts. Approve the environment only
-once the artifact digest and source SHA match the approved operation, and stop
-if the project identity or production-domain assignment does not.
+`site-artifact.yml` no longer deploys `compiled.run`: its only deploy job is
+`deploy-tsrx-dev`, and https://oxc.tsrx.dev is the only site this repository
+publishes. A `compiled.run/oxc-tsrx` deployment of this artifact is an external
+action taken by whoever holds that Vercel project, from the downloaded bytes
+above. The `deploy-tsrx-dev` job keeps the same separation for oxc.tsrx.dev: it
+checks the repository out at no point and runs no build, it only downloads the
+artifact the build already proved and hands those exact bytes to Vercel, so the
+deploy credential is never present in the runner that executed pnpm
+postinstalls, cargo, and the docs scripts. Deploy only once the artifact digest
+and source SHA match the approved operation, and stop if the project identity
+or production-domain assignment does not.
 
 After deployment, verify `Cross-Origin-Opener-Policy: same-origin` and
 `Cross-Origin-Embedder-Policy: require-corp` on the canonical URL. Then run the
@@ -122,11 +125,12 @@ TSRX projection, and record zero `/api` engine requests. Also verify canonical
 tags, the social card, sitemap, and the honest unavailable type-aware lint and
 completion capabilities.
 
-The workflow builds on a push to `main` and on dispatch, but building is all it
-does on its own: reaching Vercel requires the `production` environment, so
-deployment stays a reviewed step rather than an automatic consequence of a
-push. Project setup, credentials, domain assignment, and rollback remain
-separately approval-gated external actions.
+The workflow builds on a push to `main` and on dispatch. On `main` it also
+deploys the oxc.tsrx.dev variant through the `tsrx-dev` environment when the
+`TSRX_VERCEL_*` configuration is present (see
+[site-oxc-tsrx-dev.md](site-oxc-tsrx-dev.md)); it never deploys this
+default-origin artifact. Project setup, credentials, domain assignment, and
+rollback remain separately approval-gated external actions.
 
 ## 6. Social announcement
 
