@@ -64,25 +64,24 @@ function acceptsWithoutTsrxText(parser, filename, source, result) {
 		return false;
 	}
 }
-function ordinaryParserOptions(lang) {
+function ordinaryParserOptions(lang, astType) {
 	return Object.freeze({
 		lang,
 		sourceType: "module",
-		astType: "js",
+		astType,
 		preserveParens: false,
 		showSemanticErrors: true
 	});
 }
-const TYPESCRIPT_PARSER_OPTIONS = ordinaryParserOptions("ts");
-const TYPESCRIPT_REACT_PARSER_OPTIONS = Object.freeze({
-	...ordinaryParserOptions("tsx"),
-	astType: "ts"
-});
-const TYPESCRIPT_DEFINITION_PARSER_OPTIONS = ordinaryParserOptions("dts");
+const TYPESCRIPT_PARSER_OPTIONS = ordinaryParserOptions("ts", "ts");
+const TYPESCRIPT_REACT_PARSER_OPTIONS = ordinaryParserOptions("tsx", "ts");
+const TYPESCRIPT_DEFINITION_PARSER_OPTIONS = ordinaryParserOptions("dts", "ts");
+const JAVASCRIPT_PARSER_OPTIONS = ordinaryParserOptions("ts", "js");
 const PRESERVED_PARENS_PARSER_OPTIONS = new Map([
 	TYPESCRIPT_PARSER_OPTIONS,
 	TYPESCRIPT_REACT_PARSER_OPTIONS,
-	TYPESCRIPT_DEFINITION_PARSER_OPTIONS
+	TYPESCRIPT_DEFINITION_PARSER_OPTIONS,
+	JAVASCRIPT_PARSER_OPTIONS
 ].map((options) => [options, Object.freeze({
 	...options,
 	preserveParens: true
@@ -102,7 +101,7 @@ function parserOptions(filename, eagerTsrx = false) {
 	if (pathname.endsWith(".object.ts")) return TYPESCRIPT_REACT_PARSER_OPTIONS;
 	if (pathname.endsWith(".ts") || pathname.endsWith(".mts") || pathname.endsWith(".cts")) return TYPESCRIPT_PARSER_OPTIONS;
 	if (pathname.endsWith(".jsx")) return TYPESCRIPT_REACT_PARSER_OPTIONS;
-	if (pathname.endsWith(".js") || pathname.endsWith(".mjs") || pathname.endsWith(".cjs")) return TYPESCRIPT_PARSER_OPTIONS;
+	if (pathname.endsWith(".js") || pathname.endsWith(".mjs") || pathname.endsWith(".cjs")) return JAVASCRIPT_PARSER_OPTIONS;
 	return eagerTsrx ? EAGER_PARSER_OPTIONS : PARSER_OPTIONS;
 }
 const DYNAMIC_TAG_REFERENCE_MESSAGE = "A dynamic tag expression must be an identifier, a member access such as `props.as` or `registry[name]`, or a string literal. Compute anything else before the element: `const Tag = c ? Child : Fallback;`, then `<{Tag} />`.";

@@ -2190,3 +2190,47 @@ test("#201: a default import named source from an inline module is a default imp
     ],
   );
 });
+
+test("#246: TypeScript and declaration files keep type-only import and export kinds", () => {
+  const kinds = (source, filename) =>
+    parseModule(source, filename).body.map((node) => [
+      node.type,
+      node.importKind ?? node.exportKind,
+      node.specifiers?.map((specifier) => [
+        (specifier.imported ?? specifier.local).name,
+        specifier.importKind ?? specifier.exportKind,
+      ]) ?? null,
+    ]);
+  for (const filename of ["items.ts", "items.mts", "items.cts", "items.tsx", "items.d.ts"]) {
+    assert.deepEqual(
+      kinds('import type { Item } from "./items"; export type { Item };', filename),
+      [
+        ["ImportDeclaration", "type", [["Item", "value"]]],
+        ["ExportNamedDeclaration", "type", [["Item", "value"]]],
+      ],
+      filename,
+    );
+    assert.deepEqual(
+      kinds('import { type A, b } from "./x"; export { type A, b };', filename),
+      [
+        ["ImportDeclaration", "value", [["A", "type"], ["b", "value"]]],
+        ["ExportNamedDeclaration", "value", [["A", "type"], ["b", "value"]]],
+      ],
+      filename,
+    );
+    assert.deepEqual(
+      kinds('import type D from "./x"; export type * from "./x";', filename),
+      [
+        ["ImportDeclaration", "type", [["D", undefined]]],
+        ["ExportAllDeclaration", "type", null],
+      ],
+      filename,
+    );
+  }
+  // The JavaScript-shaped tree dropped type annotations as well as the kinds.
+  for (const filename of ["items.ts", "items.mts", "items.cts", "items.tsx"]) {
+    const [declaration] = parseModule("export function f(x: number) { return x; }", filename).body;
+    const [parameter] = declaration.declaration.params;
+    assert.equal(parameter.typeAnnotation?.typeAnnotation?.type, "TSNumberKeyword", filename);
+  }
+});
