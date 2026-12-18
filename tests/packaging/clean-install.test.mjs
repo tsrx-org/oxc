@@ -128,7 +128,7 @@ test("untouched tarballs run the complete supported workflow from an empty consu
     private: true,
     type: "module",
     dependencies: {
-      "@tsrx/oxc": "0.25.0",
+      "@tsrx/oxc": "0.26.0",
       "vite-plus": "1.10.0",
     },
   };
