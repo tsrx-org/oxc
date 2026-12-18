@@ -93,12 +93,12 @@ access. The reviewed `docs/dist` artifact is deployed as the project root so
 `docs/dist/vercel.json` is present at the root of the upload and applies clean
 URLs plus the required cross-origin isolation headers.
 
-The repository transfer to `tsrx-org/oxc` did not carry the GitHub side of this
-over: the `production` environment and the `VERCEL_TOKEN` secret that
-`.github/workflows/site-artifact.yml` deploys with have to be recreated in the
-new repository's settings by the owner. The Vercel org and project ids, the
-environment name, and the base path in that workflow are unchanged, so nothing
-in the tree needs editing — only the repository settings.
+`.github/workflows/site-artifact.yml` no longer deploys `compiled.run`, and
+this repository holds no credential for that project: it builds and uploads the
+reviewed `docs/dist` artifact, and any `compiled.run/oxc-tsrx` deployment is
+made by whoever holds that Vercel project. https://oxc.tsrx.dev is the only site
+this repository publishes; its `TSRX_VERCEL_*` configuration is described in
+[site-oxc-tsrx-dev.md](site-oxc-tsrx-dev.md).
 
 Any automated production path needs a protected environment and a narrowly
 scoped Vercel authentication mechanism bound to the intended team and project.

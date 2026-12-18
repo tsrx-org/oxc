@@ -36,8 +36,9 @@ jobs:
   # asking about. Everything the site tests need is a plain `docs:build`: the
   # site falls back to the static demo when the WebAssembly artifact is absent
   # (docs/build.mjs:1743-1750), and both suites were confirmed green against a
-  # build with no wasm artifact at all. The full artifact-and-deploy path stays
-  # on push and dispatch, where the bytes it produces are actually used.
+  # build with no wasm artifact at all. The engine build, its release, and the
+  # oxc.tsrx.dev deploy stay on push and dispatch, where the bytes they produce
+  # are actually used.
   #
   # The one thing a pull request does not get: the checks that need the real
   # engine. "generated WebAssembly executes the real lint, format, and
@@ -47,7 +48,8 @@ jobs:
   # drift test, runs in both.
   #
   # Cost, measured on this branch: ~2 min here vs ~2–6 min for the build
-  # job (WASM cache hit: ~2–3 min; miss: ~5–6 min) plus ~30s to deploy.
+  # job (WASM cache hit: ~2–3 min; miss: ~5–6 min) plus ~30s for the
+  # oxc.tsrx.dev deploy.
   site-tests:
     name: Site tests
     if: github.event_name == 'pull_request'
@@ -331,8 +333,8 @@ jobs:
         run: |
           set -euo pipefail
           # Fetch the Guessless docs from compiled-run/guessless via tarball
-          # (faster than full git clone) and copy them into docs/dist/guessless/
-          # so they ship in the same artifact.
+          # (faster than full git clone) and copy them into docs/dist/guessless/,
+          # where the oxc.tsrx.dev variant below picks them up.
           echo "Fetching Guessless docs from compiled-run/guessless..."
           TEMP_DIR="$(mktemp -d)"
           curl -fsSL "https://github.com/compiled-run/guessless/archive/refs/heads/main.tar.gz" \
@@ -343,6 +345,9 @@ jobs:
           echo "Guessless docs copied to docs/dist/guessless/"
           ls -la docs/dist/guessless/ | head -20
 
+      # The default-origin build, kept as a reviewable artifact: the launch
+      # runbook (docs/releasing/launch-runbook.md) downloads it by this name
+      # to inspect the proven bytes. No job in this workflow deploys it.
       - name: Upload the exact Vercel-shaped static artifact
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
@@ -352,7 +357,7 @@ jobs:
           retention-days: 14
 
       # ---------------------------------------------------------------------
-      # Second publication target: https://oxc.tsrx.dev, where the site owns the
+      # The publication target: https://oxc.tsrx.dev, where the site owns the
       # whole domain and therefore sits at the root instead of under /oxc-tsrx.
       #
       # Absolute URLs (canonical, og:image, sitemap) and every in-page link are
@@ -392,141 +397,11 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Deliberately a separate job. The build above runs the whole dependency
-  # graph -- pnpm postinstalls, 205 crates of cargo, every docs script -- and
-  # none of that is ever in the same runner as the deploy credential. This job
-  # does not check the repository out at all: it only unpacks the artifact the
-  # build already proved and hands it to Vercel.
-  deploy:
-    needs: build
-    if: github.repository == 'tsrx-org/oxc' && github.ref_name == 'main'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions: {}
-    environment:
-      name: production
-      url: https://compiled.run
-    env:
-      # The static docs project. Vercel's Git integration is deliberately not
-      # connected: the site cannot be built on Vercel's image, so the artifact
-      # the build job proved is the only thing that ever reaches production.
-      VERCEL_ORG_ID: team_4TrBQsvIkFM0lYTqh08Fqxgd
-      VERCEL_PROJECT_ID: prj_ErfsoKm2LTTCtEYIdlv7jw8cik1G
-    steps:
-      - name: Download the artifact the build job proved
-        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
-        with:
-          name: oxc-tsrx-docs-${{ github.sha }}
-          path: dist
-
-      - name: Ship that artifact to production
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-        run: |
-          set -euo pipefail
-          if [ -z "${VERCEL_TOKEN}" ]; then
-            echo "::error::VERCEL_TOKEN is not set on the production environment."
-            exit 1
-          fi
-          url="$(npx --yes vercel@57.0.0 deploy \
-            --cwd dist \
-            --prod \
-            --yes \
-            --token "${VERCEL_TOKEN}")"
-          echo "Deployed ${url}"
-
-      - name: Prove production is serving this build
-        run: |
-          set -euo pipefail
-          # The project's stable production alias: verification must not depend
-          # on custom-domain DNS, which can change independently of a deploy.
-          origin="https://oxc-tsrx-docs.vercel.app"
-          # /oxc-tsrx is a legacy location now. The artifact's vercel.json
-          # permanently redirects it, and everything under it, to the same path
-          # on https://oxc.tsrx.dev (docs/site.config.mjs redirectTo). Prove the
-          # redirect rather than the page: a 200 here would mean the old copy of
-          # the docs is live again.
-          expect_redirect() {
-            local from="$1" to="$2" status location
-            for attempt in 1 2 3 4 5; do
-              status="$(curl -sS -o /dev/null -w '%{http_code}' "${from}" || echo 000)"
-              if [ "${status}" = "308" ] || [ "${status}" = "301" ]; then
-                break
-              fi
-              echo "attempt ${attempt}: ${from} returned ${status}, retrying"
-              sleep 5
-            done
-            location="$(curl -sS -o /dev/null -w '%{redirect_url}' "${from}" || echo "")"
-            if { [ "${status}" != "308" ] && [ "${status}" != "301" ]; } || [ "${location}" != "${to}" ]; then
-              echo "::error::${from} answered ${status} -> '${location}', expected a permanent redirect to ${to}"
-              exit 1
-            fi
-            echo "${from} -> ${to} (${status})"
-          }
-          expect_redirect "${origin}/oxc-tsrx" "https://oxc.tsrx.dev/"
-          expect_redirect "${origin}/oxc-tsrx/guide/getting-started" "https://oxc.tsrx.dev/guide/getting-started"
-          expect_redirect "${origin}/oxc-tsrx/playground?share=abc" "https://oxc.tsrx.dev/playground?share=abc"
-          # The redirect alone would also "pass" against the previous deploy
-          # once it is live, so hash a page that is not redirected: the domain
-          # root landing page only matches if production is serving the
-          # artifact this run built.
-          curl -fsS "${origin}/" -o live-index.html
-          live="$(shasum -a 256 < live-index.html | cut -d" " -f1)"
-          built="$(shasum -a 256 < dist/index.html | cut -d" " -f1)"
-          if [ "${live}" != "${built}" ]; then
-            echo "::error::production serves index.html ${live}, this run built ${built}"
-            exit 1
-          fi
-          echo "production is serving this run's build (${built})"
-
-      - name: Prove Guessless docs are accessible
-        run: |
-          set -euo pipefail
-          # Verify that the Guessless docs (from https://github.com/compiled-run/guessless)
-          # are accessible after this oxc-tsrx deploy. The docs are now embedded as
-          # static files under /guessless/ in the artifact.
-          origin="https://oxc-tsrx-docs.vercel.app/guessless"
-          echo "Checking that ${origin} is accessible..."
-          for attempt in 1 2 3 4 5; do
-            status_code="$(curl -fsS -o /dev/null -w '%{http_code}' "${origin}" || echo "000")"
-            if [ "${status_code}" = "200" ]; then
-              echo "✓ Guessless docs are accessible (HTTP ${status_code})"
-              break
-            fi
-            if [ "${status_code}" = "404" ]; then
-              echo "::error::Guessless returned 404! The static docs were not embedded."
-              exit 1
-            fi
-            echo "attempt ${attempt}: got HTTP ${status_code}, retrying..."
-            sleep 5
-          done
-          if [ "${status_code}" != "200" ]; then
-            echo "::error::Could not verify Guessless docs accessibility after 5 attempts"
-            exit 1
-          fi
-          
-          # Also verify via the custom domain (compiled.run)
-          custom_origin="https://compiled.run/guessless"
-          echo "Checking that ${custom_origin} is accessible..."
-          for attempt in 1 2 3 4 5; do
-            custom_status="$(curl -fsS -o /dev/null -w '%{http_code}' "${custom_origin}" || echo "000")"
-            if [ "${custom_status}" = "200" ]; then
-              echo "✓ Guessless docs accessible via custom domain (HTTP ${custom_status})"
-              exit 0
-            fi
-            if [ "${custom_status}" = "404" ]; then
-              echo "::error::Guessless at custom domain returned 404!"
-              exit 1
-            fi
-            echo "attempt ${attempt}: custom domain got HTTP ${custom_status}, retrying..."
-            sleep 5
-          done
-          echo "::error::Could not verify Guessless via custom domain after 5 attempts"
-          exit 1
-
-  # The oxc.tsrx.dev publication, deliberately independent of the deploy job
-  # above: a different Vercel project, a different token, a different artifact,
-  # and no shared failure. Neither can block or break the other.
+  # The oxc.tsrx.dev publication. Deliberately a separate job: the build above
+  # runs the whole dependency graph -- pnpm postinstalls, 205 crates of cargo,
+  # every docs script -- and none of that is ever in the same runner as the
+  # deploy credential. This job does not check the repository out at all: it
+  # only unpacks the artifact the build already proved and hands it to Vercel.
   #
   # It is driven entirely by repository configuration, so whoever holds tsrx.dev
   # and the TSRX Vercel team can turn it on without touching this file:
@@ -641,8 +516,8 @@ jobs:
     permissions:
       contents: read
     steps:
-      # No checkout and no build here, by contract: everything after the deploy
-      # job only looks. The pin this push carries is read straight from the API.
+      # No checkout and no build here, by contract: this job only looks. The
+      # pin this push carries is read straight from the API.
       - name: Prove oxc.tsrx.dev serves the pinned engine
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}

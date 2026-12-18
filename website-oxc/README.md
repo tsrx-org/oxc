@@ -6,8 +6,10 @@ Vercel project root for the docs site at **https://oxc.tsrx.dev**, following the
 The site itself is generated from `../docs` by `docs/build.mjs`. This folder holds
 no content — `vercel.json` drives the build: install the workspace at the repo
 root, run the docs generator with `SITE_ORIGIN=https://oxc.tsrx.dev SITE_BASE=/`
-(the same generator that publishes https://compiled.run/oxc-tsrx, just rooted at
-`/`), and serve the output from `dist/`.
+(the same generator whose default build targets https://compiled.run/oxc-tsrx,
+just rooted at `/`), and serve the output from `dist/`. oxc.tsrx.dev is the
+only site this repository publishes; `.github/workflows/site-artifact.yml` no
+longer deploys compiled.run.
 
 ## One-time Vercel setup
 
