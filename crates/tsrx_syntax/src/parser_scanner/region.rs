@@ -437,6 +437,12 @@ impl Scanner<'_> {
                                 | b"satisfies"
                                 | b"async"
                                 | b"declare"
+                                | b"class"
+                                | b"const"
+                                | b"import"
+                                | b"let"
+                                | b"type"
+                                | b"var"
                         )
                     {
                         let context = WordContext {

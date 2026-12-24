@@ -76,6 +76,26 @@ fn a_declaration_can_open_a_file() {
 }
 
 #[test]
+fn a_word_on_the_next_line_can_belong_to_a_declaration() {
+    for source in [
+        "import /* a */ type // b\ncomponent from 'a';",
+        "import * as /* a */\ncomponent from 'a';",
+        "class // a\ncomponent implements A {}",
+        "var\ncomponent = 1;",
+    ] {
+        let overlay = scan_for_parser(source).unwrap();
+        assert!(overlay.components().is_empty(), "{source:?}");
+        assert_eq!(refusal(source), None, "{source:?}");
+    }
+    for before in ["a // import\ntype", "a.import\ntype", "a.let", "a?. /* b */ class", "let type"]
+    {
+        let source = format!("{before}\ncomponent Foo() {{}}");
+        let overlay = scan_for_parser(&source).unwrap();
+        assert_eq!(overlay.components().declarations.len(), 1, "{source:?}");
+    }
+}
+
+#[test]
 fn a_space_that_is_not_ascii_is_a_space() {
     for space in ["\u{a0}", "\u{3000}"] {
         for (source, projected_source) in [

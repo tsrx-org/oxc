@@ -102,6 +102,8 @@ pub(super) struct ComponentScan {
     parameters_at: Option<(usize, u32)>,
     /// The `component` that `async` or `declare` was read before.
     modified: Option<usize>,
+    /// The end of the last word that declares a name, which can be on the next line.
+    declares: Option<usize>,
     /// The end of the last `extends`, and the delimiter depth it is at.
     extends: Option<(usize, usize)>,
     /// The end of the last `as` or `satisfies`, and the delimiter depth it is at.
@@ -281,22 +283,31 @@ impl Scanner<'_> {
 
     /// Whether a statement can start at `index`. A line break before it is enough here, because
     /// the parser asks again once it knows where the declaration ended up.
-    fn statement_can_start(&self, index: usize, context: WordContext) -> bool {
+    fn statement_can_start(
+        &self,
+        scan: &ComponentScan,
+        index: usize,
+        context: WordContext,
+    ) -> bool {
         if context.previous_end == context.region_start {
             return context.statements;
         }
-        let previous = self.word_before(context.previous_end);
         matches!(self.bytes[context.previous_end - 1], b';' | b'{' | b'}' | b':')
-            || matches!(previous, b"export" | b"default")
+            || matches!(self.word_before(context.previous_end), b"export" | b"default")
             || context.statements
                 && self.breaks_line(context.previous_end, index)
-                && !matches!(previous, b"import" | b"let" | b"const" | b"var")
-                && !self.is_import_modifier(context.previous_end - previous.len(), previous)
+                && scan.declares != Some(context.previous_end)
+                && !self.is_imported_name(index)
     }
 
-    /// Whether the word at `start` is the `type` of `import type name from`.
-    fn is_import_modifier(&self, start: usize, word: &[u8]) -> bool {
-        word == b"type" && self.word_before(self.trivia_start(start)) == b"import"
+    /// Whether `from` and a string follow the word at `index`, as in `import * as name from "a"`.
+    fn is_imported_name(&self, index: usize) -> bool {
+        self.skip_space(self.skip_identifier(index)).is_ok_and(|from| {
+            self.word_at(from) == Some(b"from")
+                && self
+                    .skip_space(from + b"from".len())
+                    .is_ok_and(|source| matches!(self.bytes.get(source), Some(b'\'' | b'"')))
+        })
     }
 
     /// Reads a word that `component` or `renders` syntax gives a meaning, and returns the offset to
@@ -312,6 +323,18 @@ impl Scanner<'_> {
             return Ok(end);
         }
         match &self.bytes[index..end] {
+            // After a `.` it is the name of a property.
+            b"class" | b"const" | b"import" | b"let" | b"var"
+                if !self.bytes[..context.previous_end].ends_with(b".") =>
+            {
+                scan.declares = Some(end);
+            }
+            b"type"
+                if scan.declares == Some(context.previous_end)
+                    && self.word_before(context.previous_end) == b"import" =>
+            {
+                scan.declares = Some(end);
+            }
             b"extends" => scan.extends = Some((end, context.depth)),
             b"as" | b"satisfies" => scan.asserts = Some((end, context.depth)),
             b"renders" => self.scan_renders_word(scan, index, end, context)?,
@@ -319,7 +342,7 @@ impl Scanner<'_> {
                 if let Some(word) = self.skip_inline_trivia(end)
                     && self.word_at(word) == Some(b"component")
                     && self.name_after(word + b"component".len()).is_some()
-                    && self.statement_can_start(index, context)
+                    && self.statement_can_start(scan, index, context)
                 {
                     self.push_component_error(
                         ComponentErrorKind::Modifier,
@@ -334,7 +357,7 @@ impl Scanner<'_> {
             b"component" => {
                 if let Some(name) = self.name_after(end)
                     && (scan.modified.take() == Some(index)
-                        || self.statement_can_start(index, context))
+                        || self.statement_can_start(scan, index, context))
                     && self.readings.component_names.binary_search(&to_u32(index)?).is_err()
                 {
                     return self.scan_component_start(scan, index, name);

@@ -414,6 +414,21 @@ export const COMPONENT_SYNTAX_CASES = [
 		],
 	},
 	{
+		name: 'Declarations: a property with the name of a declaration before it',
+		source: 'a.let\ncomponent A() {}\na.import\ncomponent B() {}',
+		locate: components,
+		expected: [
+			component('component A() {}', { name: 'A', body: 'BlockStatement' }),
+			component('component B() {}', { name: 'B', body: 'BlockStatement' }),
+		],
+	},
+	{
+		name: 'Declarations: a comment that ends in a word before it',
+		source: 'a // import\ntype\ncomponent A() {}',
+		locate: components,
+		expected: [component('component A() {}', { name: 'A', body: 'BlockStatement' })],
+	},
+	{
 		name: 'Declarations: line breaks after the parameters',
 		source: 'component A()\n\trenders\n\tB\n@{ <B /> }',
 		locate: components,
@@ -754,6 +769,30 @@ export const COMPONENT_SYNTAX_CASES = [
 	{
 		name: '`component` as a name: an escaped `component`',
 		source: 'c\\u006fmponent;',
+		locate: components,
+		expected: [],
+	},
+	{
+		name: '`component` as a name: the binding of an import on the next line',
+		source: "import type\ncomponent from 'a';",
+		locate: components,
+		expected: [],
+	},
+	{
+		name: '`component` as a name: a comment before the binding of an import',
+		source: "import /* a */ type // b\ncomponent from 'a';",
+		locate: components,
+		expected: [],
+	},
+	{
+		name: '`component` as a name: the binding of a namespace import on the next line',
+		source: "import * as\ncomponent from 'a';",
+		locate: components,
+		expected: [],
+	},
+	{
+		name: '`component` as a name: the name of a class on the next line',
+		source: 'class\ncomponent implements A {}',
 		locate: components,
 		expected: [],
 	},

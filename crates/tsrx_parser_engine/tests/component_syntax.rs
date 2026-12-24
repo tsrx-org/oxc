@@ -169,7 +169,7 @@ fn an_absent_part_is_null_and_a_plain_body_is_a_block() {
     for name in ["typeParameters", "rendersType"] {
         assert_eq!(tape.scalar(field(tape, declaration, name)), Some("null"), "{name}");
     }
-    assert!(list_field(tape, declaration, "params").is_empty());
+    assert_eq!(list_field(tape, declaration, "params").len(), 0);
     require_type(tape, object_field(tape, declaration, "body"), "BlockStatement");
 }
 

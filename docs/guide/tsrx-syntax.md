@@ -116,7 +116,7 @@ not yet supported.
 A `component` declaration names a component and its props, and can say what it
 renders. Each parameter is one prop and needs a type:
 
-```tsrx
+```tsrx no-playground
 export component Panel<T>(
   title: string,
   'data-id' as id?: string,
