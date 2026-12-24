@@ -375,6 +375,14 @@ pub fn count_expanded_objects(
     Ok(expanded_objects(&parsed.program, source))
 }
 
+/// Whether OXC parses a TSRX projection.
+#[must_use]
+pub fn parses_projection(projected: &str) -> bool {
+    let allocator = Allocator::default();
+    let parsed = parse_for_format(&allocator, projected, SourceKind::TypeScriptReact.source_type());
+    reject_parse_diagnostics(projected, &parsed.diagnostics, true).is_ok()
+}
+
 /// Fails on any parse diagnostic, except that a TSRX projection keeps the TypeScript grammar
 /// diagnostics the TSRX parser also accepts, such as TS1147 for an `import` in a `module` block.
 fn reject_parse_diagnostics(

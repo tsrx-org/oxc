@@ -14,7 +14,7 @@ pub use diagnostics::{EngineDiagnostic, EngineFix, EngineSpan};
 pub use engine::{LintEngine, LintEngineOptions};
 pub use format::{
     EngineFormatResult, FormatError, FormatOptionError, FormatOptions, FormatRequest,
-    count_expanded_objects, format, write_check_report_path,
+    count_expanded_objects, format, parses_projection, write_check_report_path,
 };
 pub use imports::module_specifiers;
 pub use session::{

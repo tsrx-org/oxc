@@ -5,6 +5,7 @@ fn the_adapter_keeps_one_concept_per_private_module_file() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for path in [
         "src/lib.rs",
+        "src/components.rs",
         "src/toolchain/mod.rs",
         "src/toolchain/config.rs",
         "src/toolchain/diagnostics.rs",

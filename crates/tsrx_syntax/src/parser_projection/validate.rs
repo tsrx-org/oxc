@@ -9,6 +9,7 @@ use crate::{
 pub(super) fn validate_projection_lane(overlay: &Overlay) -> Result<(), ProjectionError> {
     validate_parser_code_blocks(overlay)?;
     validate_parser_shorthand_attributes(overlay)?;
+    validate_component_edits(overlay)?;
     validate_parser_dynamic_boundaries(overlay)
 }
 
@@ -24,6 +25,20 @@ fn validate_parser_shorthand_attributes(overlay: &Overlay) -> Result<(), Project
             return Err(ProjectionError::StructuralMismatch);
         }
         previous_end = Some(attribute.span.end);
+    }
+    Ok(())
+}
+
+fn validate_component_edits(overlay: &Overlay) -> Result<(), ProjectionError> {
+    let mut previous_end = 0;
+    for edit in &overlay.components.edits {
+        if edit.span.start < previous_end
+            || edit.span.start >= edit.span.end
+            || edit.span.end > overlay.source_len
+        {
+            return Err(ProjectionError::StructuralMismatch);
+        }
+        previous_end = edit.span.end;
     }
     Ok(())
 }

@@ -107,7 +107,7 @@ function parserOptions(filename, eagerTsrx = false) {
 const DYNAMIC_TAG_REFERENCE_MESSAGE = "A dynamic tag expression must be an identifier, a member access such as `props.as` or `registry[name]`, or a string literal. Compute anything else before the element: `const Tag = c ? Child : Fallback;`, then `<{Tag} />`.";
 const DYNAMIC_TAG_NOT_EXPRESSION_MESSAGE = /^malformed TSRX at byte \d+: expected a valid dynamic JSX tag expression$/u;
 const UNCLOSED_TAG_MESSAGE = /^Unclosed tag '<[^'\r\n]*>'\. Expected '<\/[^'\r\n]*>' before end of template\.$/u;
-const OXC_CODE = /^\s*\S+ TS\((\d+)\): /u;
+const PRINTED_CODE = /^\s*\S+ (TS|TSRX)\((\d+)\): /u;
 const MESSAGE_CODES = [
 	[/^Unclosed tag |^unterminated JSX element /u, "TSRX1001"],
 	[/: expected a (?:matching (?:dynamic )?JSX closing tag|fragment closing tag `<\/>`)$/u, "TSRX1002"],
@@ -304,8 +304,68 @@ function unclosedTagRaise(error, positionAt) {
 function compatibleDiagnosticCode(error, message) {
 	if (typeof error?.code === "string") return error.code;
 	const code = MESSAGE_CODES.find(([pattern]) => pattern.test(message))?.[1];
-	const oxc = OXC_CODE.exec(error?.codeframe ?? "");
-	return code ?? (oxc === null ? void 0 : `TS${oxc[1]}`);
+	const printed = PRINTED_CODE.exec(error?.codeframe ?? "");
+	return code ?? (printed === null ? void 0 : `${printed[1]}${printed[2]}`);
+}
+const COMPONENT_ERROR_CODES = /* @__PURE__ */ new Set([
+	"TSRX4004",
+	"TSRX4005",
+	"TSRX4006"
+]);
+const COMPONENT_NAME_ERROR = /^A component's name starts with a capital letter/u;
+const COMPONENT_PARAMETER_TYPE_ERROR = "A component parameter needs a type.";
+const COMPONENT_PARAMETER_NAME_ERROR = /^'[^]*' can't be a variable's name\. /u;
+const COMPONENT_DUPLICATE_PROP_ERROR = /^The component already has a prop named /u;
+const COMPONENT_OPTIONAL_PATTERN_ERROR = "A binding pattern parameter cannot be optional in an implementation signature.";
+const RENDERS_OPERAND_ERROR = /^'renders' takes a component's name, /u;
+function componentError(message, code, start, end, source) {
+	if (message === COMPONENT_OPTIONAL_PATTERN_ERROR) return {
+		recovers: true,
+		readsOn: true
+	};
+	if (!COMPONENT_ERROR_CODES.has(code)) return null;
+	const recovers = COMPONENT_NAME_ERROR.test(message) || message === COMPONENT_PARAMETER_TYPE_ERROR || COMPONENT_DUPLICATE_PROP_ERROR.test(message) || RENDERS_OPERAND_ERROR.test(message) && !isBareRendersClause(source, start, end);
+	return {
+		recovers,
+		readsOn: recovers || COMPONENT_PARAMETER_NAME_ERROR.test(message)
+	};
+}
+function isBareRendersClause(source, start, end) {
+	return typeof source === "string" && source.slice(start, end) === "renders";
+}
+function recoversFrom(error, source) {
+	const message = compatibleDiagnosticMessage(error);
+	const { start, end } = primarySpan(error);
+	return componentError(message, compatibleDiagnosticCode(error, message), start, end, source)?.recovers === true;
+}
+function withReadEnds(errors, program) {
+	const waits = (error) => COMPONENT_DUPLICATE_PROP_ERROR.test(error?.message) || error?.message === COMPONENT_OPTIONAL_PATTERN_ERROR;
+	if (!errors.some(waits)) return errors;
+	const parameters = /* @__PURE__ */ new Map();
+	const headers = /* @__PURE__ */ new Map();
+	const stack = [program];
+	while (stack.length > 0) {
+		const node = stack.pop();
+		if (node.type === "ComponentParameter") parameters.set(node.name.start, node.end);
+		if (node.type === "ComponentDeclaration") {
+			for (const { local } of node.params) if (local !== void 0) headers.set(local.start, node.body.start);
+		}
+		for (const key in node) {
+			const child = node[key];
+			if (child !== null && typeof child === "object") stack.push(child);
+		}
+	}
+	return errors.map((error) => {
+		if (!waits(error)) return error;
+		const ends = error.message === COMPONENT_OPTIONAL_PATTERN_ERROR ? headers : parameters;
+		return {
+			...error,
+			compatReadTo: ends.get(primarySpan(error).start)
+		};
+	});
+}
+function fatalNativeError(errors, source) {
+	return errors.find((error) => !recoversFrom(error, source)) ?? errors.at(-1);
 }
 const CORE_ERROR_CODES = /* @__PURE__ */ new Set([
 	"TSRX1004",
@@ -466,6 +526,9 @@ function tokenEndAfter(source, offset) {
 	while (index < source.length) if (WHITESPACE.test(source[index])) index += 1;
 	else if (source[index] === "/" && (source[index + 1] === "/" || source[index + 1] === "*")) index = skipComment(source, index);
 	else break;
+	if (source[index] === "\"" || source[index] === "'") return skipQuoted(source, index, source[index]);
+	if (source.startsWith("...", index)) return index + 3;
+	if (source.startsWith("=>", index)) return index + 2;
 	return readIdentifier(source, index)?.end ?? Math.min(index + 1, source.length);
 }
 function skipTemplateLiteral(source, start) {
@@ -536,6 +599,14 @@ function coreDiagnostic(error, source) {
 		message: STATEMENT_AFTER_OUTPUT
 	};
 	if (typeof source !== "string" || !Number.isInteger(start)) return reported;
+	const component = componentError(message, reported.code, start, end, source);
+	if (component !== null) {
+		if (!component.readsOn) return reported;
+		return {
+			...reported,
+			raisedAt: tokenEndAfter(source, error?.compatReadTo ?? end)
+		};
+	}
 	const unexpected = (code = "TS1012", message = UNEXPECTED_TOKEN) => ({
 		...reported,
 		code,
@@ -1406,7 +1477,7 @@ const SIGNATURE_TYPES = /* @__PURE__ */ new Set([
 ]);
 function omitTsrxCoreCompatDefault(type, key, value) {
 	if (Array.isArray(value) && value.length === 0 && (key === "decorators" || key === "attributes" && (type === "ExportAllDeclaration" || type === "ExportNamedDeclaration" || type === "ImportDeclaration") || key === "implements" && (type === "ClassDeclaration" || type === "ClassExpression") || key === "extends" && type === "TSInterfaceDeclaration")) return true;
-	if (value == null && (key === "accessibility" || key === "directive" || key === "hashbang" || key === "options" || key === "phase" || key === "returnType" || key === "superTypeArguments" || key === "typeAnnotation" || key === "typeArguments" || key === "typeParameters" || type === "RestElement" && key === "value")) return true;
+	if (value == null && (key === "accessibility" || key === "directive" || key === "hashbang" || key === "options" || key === "phase" || key === "returnType" || key === "superTypeArguments" || key === "typeAnnotation" || key === "typeArguments" || key === "typeParameters" && type !== "ComponentDeclaration" || type === "RestElement" && key === "value")) return true;
 	if (value !== false) return false;
 	if (key === "abstract" || key === "const" || key === "declare" || key === "definite" || key === "global" || key === "in" || key === "out" || key === "override" || key === "readonly" || key === "static") return true;
 	return key === "optional" && (type === "ArrayPattern" || type === "AssignmentPattern" || type === "Identifier" || type === "MethodDefinition" || type === "ObjectPattern" || type === "Property" || type === "PropertyDefinition" || type === "RestElement" || type === "TSMethodSignature" || type === "TSPropertySignature");
@@ -1784,6 +1855,7 @@ function addDeclarationBindings(declaration, bindings) {
 			for (const declarator of declaration.declarations ?? []) addBindingNames(declarator?.id, bindings);
 			break;
 		case "FunctionDeclaration":
+		case "ComponentDeclaration":
 		case "ClassDeclaration":
 		case "TSDeclareFunction":
 		case "TSEnumDeclaration":
@@ -1792,6 +1864,9 @@ function addDeclarationBindings(declaration, bindings) {
 		case "TSTypeAliasDeclaration":
 		case "TSImportEqualsDeclaration": addBindingNames(declaration.id, bindings);
 	}
+}
+function componentBindings(component) {
+	return (component.params ?? []).map((param) => param?.type === "ComponentParameter" ? param.local : param);
 }
 function undefinedLocalExportDiagnostics(program) {
 	if (!Array.isArray(program?.body)) return [];
@@ -2128,13 +2203,13 @@ function scopeDiagnostics(program, source) {
 		}
 	};
 	const bodyStatements = (body) => body?.type === "BlockStatement" ? body.body : body;
-	const visitFunction = (node, declaration) => {
+	const visitFunction = (node, declaration, params = node.params ?? []) => {
 		const outer = current();
 		const body = node.body;
 		const sequence = [enterFunction];
-		for (const param of node.params ?? []) patternExpressions(param, sequence);
-		if (body?.type === "JSXCodeBlock") sequence.push(body, () => checkParams(node.params));
-		else if (body != null) sequence.push(() => checkParams(node.params), bodyStatements(body));
+		for (const param of params) patternExpressions(param, sequence);
+		if (body?.type === "JSXCodeBlock") sequence.push(body, () => checkParams(params));
+		else if (body != null) sequence.push(() => checkParams(params), bodyStatements(body));
 		sequence.push(exit);
 		if (declaration && node.id?.type === "Identifier") {
 			const id = node.id;
@@ -2147,6 +2222,10 @@ function scopeDiagnostics(program, source) {
 			});
 		}
 		schedule(sequence);
+	};
+	const visitComponent = (node) => {
+		if (node.id?.type === "Identifier") declareName(node.id.name, BIND_LEXICAL, node.id.start);
+		visitFunction(node, false, componentBindings(node));
 	};
 	const visitClass = (node, declaration) => {
 		const sequence = [node.decorators];
@@ -2214,6 +2293,9 @@ function scopeDiagnostics(program, source) {
 			case "ArrowFunctionExpression":
 			case "TSEmptyBodyFunctionExpression":
 				visitFunction(node, false);
+				return;
+			case "ComponentDeclaration":
+				visitComponent(node);
 				return;
 			case "ClassDeclaration":
 				visitClass(node, true);
@@ -2552,8 +2634,12 @@ function createTsrxCoreCompat(parser) {
 			if (parserResultProgram(result) === null) {
 				const notExpression = parserResultErrors(result).find(isDynamicTagNotExpression);
 				if (notExpression !== void 0) throw dynamicTagNotExpressionError(notExpression, positions());
-				const unclosed = parserResultErrors(result)[0];
-				if (isUnclosedTag(unclosed)) throw unclosedTagFailure(unclosed, collecting, positions(), source);
+				const errors = parserResultErrors(result);
+				const unclosed = collecting ? fatalNativeError(errors, source) : errors[0];
+				if (isUnclosedTag(unclosed)) {
+					if (collecting && Array.isArray(options?.errors)) for (const error of errors.slice(0, errors.indexOf(unclosed))) options.errors.push(toCompileError(error, resolvedFilename, positions(), "usage", source));
+					throw unclosedTagFailure(unclosed, collecting, positions(), source);
+				}
 			}
 			let program;
 			let comments;
@@ -2605,11 +2691,14 @@ function createTsrxCoreCompat(parser) {
 				throw translated;
 			}
 			if (nativeErrors.length > 0) {
-				if (!collecting) throw strictError(nativeErrors, resolvedFilename, positions(), source);
+				if (!collecting) {
+					if (program !== null) nativeErrors = withReadEnds(nativeErrors, program);
+					throw strictError(nativeErrors, resolvedFilename, positions(), source);
+				}
 				if (Array.isArray(options?.errors)) for (const error of nativeErrors) options.errors.push(toCompileError(error, resolvedFilename, positions(), "usage", source));
 			}
 			if (program === null) {
-				if (nativeErrors.length > 0) throw coreThrownError(nativeErrors[0], resolvedFilename, positions(), source);
+				if (nativeErrors.length > 0) throw coreThrownError(fatalNativeError(nativeErrors, source), resolvedFilename, positions(), source);
 				throw missingProgramError(resolvedFilename);
 			}
 			const ordinaryLane = selectedParserOptions !== PARSER_OPTIONS && selectedParserOptions !== EAGER_PARSER_OPTIONS;

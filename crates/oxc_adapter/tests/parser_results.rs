@@ -30,6 +30,7 @@ fn request(source: &str, show_semantic_errors: bool) -> ProjectedParseRequest<'_
         rejection_metadata: RejectionMetadata::None,
         dynamic_tags: None,
         synthetic_callee_spans: &[],
+        components: None,
     }
 }
 

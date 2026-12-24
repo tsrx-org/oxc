@@ -1,5 +1,7 @@
 use std::ops::Range;
 
+use crate::component_syntax::ComponentSyntax;
+
 /// Missing index sentinel for every flat overlay chain.
 pub const NONE_INDEX: u32 = u32::MAX;
 pub(crate) const NONE: u32 = NONE_INDEX;
@@ -382,6 +384,8 @@ pub struct OverlayView<'a> {
     pub jsx_text_gts: &'a [u32],
     /// Elements a `}` closed before their closing tag, innermost first at each offset.
     pub implicit_closes: &'a [ImplicitClose],
+    /// `component` declarations and `renders` types.
+    pub components: &'a ComponentSyntax,
     pub first_root: u32,
 }
 
@@ -422,6 +426,8 @@ pub struct Overlay {
     /// types the component, where it cannot change which return the body reaches first.
     pub(crate) function_body_ends: Vec<u32>,
     pub(crate) implicit_closes: Vec<ImplicitClose>,
+    /// `component` declarations and `renders` types. Only the parser scanner records them.
+    pub(crate) components: ComponentSyntax,
     pub(crate) first_root: u32,
     pub(crate) last_root: u32,
 }
@@ -450,6 +456,7 @@ impl Overlay {
             jsx_text_comments: &self.jsx_text_comments,
             jsx_text_gts: &self.jsx_text_gts,
             implicit_closes: &self.implicit_closes,
+            components: &self.components,
             first_root: self.first_root,
         }
     }
@@ -476,6 +483,17 @@ impl Overlay {
     #[must_use]
     pub fn implicit_closes(&self) -> &[ImplicitClose] {
         &self.implicit_closes
+    }
+
+    /// `component` declarations and `renders` types.
+    #[must_use]
+    pub const fn components(&self) -> &ComponentSyntax {
+        &self.components
+    }
+
+    /// For a parser to correct what the scan could only guess.
+    pub const fn components_mut(&mut self) -> &mut ComponentSyntax {
+        &mut self.components
     }
 
     #[must_use]

@@ -102,5 +102,9 @@ column in your file, and that `no-var` fixes apply correctly, inside every
 control-flow form (`@if`, `@for`, `@switch`, `@try`). Type-aware linting has its
 own suite covering the same ground.
 
+A file with a [`component` declaration or a `renders`
+type](/guide/tsrx-syntax#component-declarations) is reported as unsupported, with
+the position, and the rest of the run lints.
+
 What is *not* claimed: that every OXC rule behaves identically around the
 placeholders. That stays unclaimed until it is proven.

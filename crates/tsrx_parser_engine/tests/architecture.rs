@@ -5,6 +5,7 @@ fn the_parser_engine_keeps_one_concept_per_private_module_file() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for path in [
         "src/lib.rs",
+        "src/components.rs",
         "src/entry.rs",
         "src/error.rs",
         "src/grammar_result.rs",
@@ -26,6 +27,7 @@ fn the_parser_engine_keeps_one_concept_per_private_module_file() {
         "src/reconstruct/mod.rs",
         "src/reconstruct/access.rs",
         "src/reconstruct/code_blocks.rs",
+        "src/reconstruct/components.rs",
         "src/reconstruct/control.rs",
         "src/reconstruct/css.rs",
         "src/reconstruct/dynamic_tags.rs",

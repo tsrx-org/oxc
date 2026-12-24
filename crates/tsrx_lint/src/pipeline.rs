@@ -12,8 +12,8 @@ use oxc_adapter::{
     LintResult, OXC_REVISION, SourceKind, TypeBatchFile, TypeBatchOverlay,
 };
 use tsrx_syntax::{
-    MappedProjection, SCRIPT_END_TAG_IN_BODY_CODE, TypeProjection, project_for_lint,
-    project_for_types, scan_for_parser, script_end_tags_in_body,
+    MappedProjection, Overlay, SCRIPT_END_TAG_IN_BODY_CODE, TypeProjection, copied_renders_type,
+    project_for_lint, project_for_types, scan_for_parser, script_end_tags_in_body,
 };
 
 use crate::{
@@ -36,6 +36,8 @@ pub(crate) struct PreparedSource {
     /// `@tsrx/core`'s recoverable reports that only the authored source can show, already in
     /// authored bytes: a `</script` a `<script>` body keeps as text.
     authored_diagnostics: Vec<EngineDiagnostic>,
+    /// Kept where a word in it may be a `renders` type, which only a parse can tell.
+    renders: Option<Overlay>,
     timings: TimingOutput,
 }
 
@@ -166,7 +168,15 @@ pub(crate) fn run_syntax_lint(
             })
         }),
     };
-    let syntax = match session.engine.lint(&request) {
+    let syntax = session.engine.lint(&request);
+    if let Some(overlay) = &prepared.renders
+        && matches!(syntax, Ok(_) | Err(EngineLintError::Parse { .. }))
+        && let Some(error) =
+            copied_renders_type(source, overlay, syntax.is_ok(), oxc_adapter::parses_projection)
+    {
+        return Err(error.into());
+    }
+    let syntax = match syntax {
         Ok(syntax) => syntax,
         // The projection is still in hand here, which is the only place the parser's spans can
         // be mapped back to what the user wrote. A span the projection cannot map is dropped
@@ -290,6 +300,7 @@ fn prepare_source(
             source_kind: SourceKind::from_path(path)?,
             is_tsrx,
             authored_diagnostics: Vec::new(),
+            renders: None,
             timings,
         });
     }
@@ -322,6 +333,7 @@ fn prepare_source(
         source_kind: SourceKind::TypeScriptReact,
         is_tsrx,
         authored_diagnostics,
+        renders: (!overlay.components().is_empty()).then_some(overlay),
         timings,
     })
 }

@@ -200,10 +200,12 @@ const UNCLOSED_TAG_MESSAGE =
   /^Unclosed tag '<[^'\r\n]*>'\. Expected '<\/[^'\r\n]*>' before end of template\.$/u;
 // Each error's code, as `@tsrx/core` assigns it: TypeScript's code for a mistake TypeScript also
 // reports, and a TSRX code for one only TSRX reports. An OXC diagnostic with a TypeScript code
-// prints it at the head of its codeframe (`x TS(1029): …`). The rest are matched by message:
-// this package's own errors, the TSRX scanner's, and the OXC ones that carry no code. A message
-// matched here wins over OXC's code, which differs from TypeScript's for a parameter property.
-const OXC_CODE = /^\s*\S+ TS\((\d+)\): /u;
+// prints it at the head of its codeframe (`x TS(1029): …`), and so does the native parser with the
+// code of a mistake in a `component` declaration or a `renders` type (`x TSRX(4005): …`). The rest
+// are matched by message: this package's own errors, the TSRX scanner's, and the OXC ones that
+// carry no code. A message matched here wins over OXC's code, which differs from TypeScript's for
+// a parameter property.
+const PRINTED_CODE = /^\s*\S+ (TS|TSRX)\((\d+)\): /u;
 const MESSAGE_CODES: Array<[RegExp, string]> = [
   [/^Unclosed tag |^unterminated JSX element /u, "TSRX1001"],
   [/: expected a (?:matching (?:dynamic )?JSX closing tag|fragment closing tag `<\/>`)$/u, "TSRX1002"],
@@ -481,8 +483,81 @@ function unclosedTagRaise(error, positionAt) {
 function compatibleDiagnosticCode(error, message) {
   if (typeof error?.code === "string") return error.code;
   const code = MESSAGE_CODES.find(([pattern]) => pattern.test(message))?.[1];
-  const oxc = OXC_CODE.exec(error?.codeframe ?? "");
-  return code ?? (oxc === null ? undefined : `TS${oxc[1]}`);
+  const printed = PRINTED_CODE.exec(error?.codeframe ?? "");
+  return code ?? (printed === null ? undefined : `${printed[1]}${printed[2]}`);
+}
+
+// The mistakes in a `component` header or a `renders` type. Core records some of them and parses
+// on (`recovers`), where the others end the parse. A strict parse raises each through acorn, once
+// it has read the token after the one it is about (`readsOn`) or that token itself.
+const COMPONENT_ERROR_CODES = new Set(["TSRX4004", "TSRX4005", "TSRX4006"]);
+const COMPONENT_NAME_ERROR = /^A component's name starts with a capital letter/u;
+const COMPONENT_PARAMETER_TYPE_ERROR = "A component parameter needs a type.";
+const COMPONENT_PARAMETER_NAME_ERROR = /^'[^]*' can't be a variable's name\. /u;
+const COMPONENT_DUPLICATE_PROP_ERROR = /^The component already has a prop named /u;
+const COMPONENT_OPTIONAL_PATTERN_ERROR =
+  "A binding pattern parameter cannot be optional in an implementation signature.";
+const RENDERS_OPERAND_ERROR = /^'renders' takes a component's name, /u;
+
+function componentError(message, code, start, end, source) {
+  if (message === COMPONENT_OPTIONAL_PATTERN_ERROR) return { recovers: true, readsOn: true };
+  if (!COMPONENT_ERROR_CODES.has(code)) return null;
+  const recovers =
+    COMPONENT_NAME_ERROR.test(message) ||
+    message === COMPONENT_PARAMETER_TYPE_ERROR ||
+    COMPONENT_DUPLICATE_PROP_ERROR.test(message) ||
+    // A clause without a type after its `renders` ends the parse, at the word itself.
+    (RENDERS_OPERAND_ERROR.test(message) && !isBareRendersClause(source, start, end));
+  return { recovers, readsOn: recovers || COMPONENT_PARAMETER_NAME_ERROR.test(message) };
+}
+
+function isBareRendersClause(source, start, end) {
+  return typeof source === "string" && source.slice(start, end) === "renders";
+}
+
+function recoversFrom(error, source) {
+  const message = compatibleDiagnosticMessage(error);
+  const { start, end } = primarySpan(error);
+  return (
+    componentError(message, compatibleDiagnosticCode(error, message), start, end, source)
+      ?.recovers === true
+  );
+}
+
+// Core reports a repeated prop once it has read the whole parameter, and an optional pattern once it
+// has read the header, so a strict parse raises them at the token after that.
+function withReadEnds(errors, program) {
+  const waits = (error) =>
+    COMPONENT_DUPLICATE_PROP_ERROR.test(error?.message) ||
+    error?.message === COMPONENT_OPTIONAL_PATTERN_ERROR;
+  if (!errors.some(waits)) return errors;
+  const parameters = new Map();
+  const headers = new Map();
+  const stack = [program];
+  while (stack.length > 0) {
+    const node = stack.pop();
+    if (node.type === "ComponentParameter") parameters.set(node.name.start, node.end);
+    if (node.type === "ComponentDeclaration") {
+      for (const { local } of node.params) {
+        if (local !== undefined) headers.set(local.start, node.body.start);
+      }
+    }
+    for (const key in node) {
+      const child = node[key];
+      if (child !== null && typeof child === "object") stack.push(child);
+    }
+  }
+  return errors.map((error) => {
+    if (!waits(error)) return error;
+    const ends = error.message === COMPONENT_OPTIONAL_PATTERN_ERROR ? headers : parameters;
+    return { ...error, compatReadTo: ends.get(primarySpan(error).start) };
+  });
+}
+
+// The error a parse without a Program stopped at. The native parser puts the mistakes core records
+// before it first, and nothing after it.
+function fatalNativeError(errors, source) {
+  return errors.find((error) => !recoversFrom(error, source)) ?? errors.at(-1);
 }
 
 // `@tsrx/core` 0.5.2 reports these mistakes with its own `error()`, not acorn's `raise`: a strict
@@ -682,8 +757,8 @@ function bareAtBefore(source, limit) {
   return undefined;
 }
 
-// The end of the token after `offset`, past whitespace and comments: an identifier or keyword
-// whole, and any other token as its first character.
+// The end of the token after `offset`, past whitespace and comments: an identifier, a keyword, a
+// string, a `...` or a `=>` whole, and any other token as its first character.
 function tokenEndAfter(source, offset) {
   let index = offset;
   while (index < source.length) {
@@ -692,6 +767,9 @@ function tokenEndAfter(source, offset) {
       index = skipComment(source, index);
     } else break;
   }
+  if (source[index] === '"' || source[index] === "'") return skipQuoted(source, index, source[index]);
+  if (source.startsWith("...", index)) return index + 3;
+  if (source.startsWith("=>", index)) return index + 2;
   return readIdentifier(source, index)?.end ?? Math.min(index + 1, source.length);
 }
 
@@ -772,6 +850,11 @@ function coreDiagnostic(error, source) {
   };
   if (message === RENDER_BEFORE_STATEMENT) return { ...reported, message: STATEMENT_AFTER_OUTPUT };
   if (typeof source !== "string" || !Number.isInteger(start)) return reported;
+  const component = componentError(message, reported.code, start, end, source);
+  if (component !== null) {
+    if (!component.readsOn) return reported;
+    return { ...reported, raisedAt: tokenEndAfter(source, error?.compatReadTo ?? end) };
+  }
   const unexpected = (code = "TS1012", message = UNEXPECTED_TOKEN) => ({ ...reported, code, message });
   // Acorn raises an unexpected keyword once it has read the token after it.
   const keyword = (directive) => ({
@@ -1799,7 +1882,7 @@ function omitTsrxCoreCompatDefault(type, key, value) {
       key === "superTypeArguments" ||
       key === "typeAnnotation" ||
       key === "typeArguments" ||
-      key === "typeParameters" ||
+      (key === "typeParameters" && type !== "ComponentDeclaration") ||
       (type === "RestElement" && key === "value"))
   ) {
     return true;
@@ -2386,6 +2469,7 @@ function addDeclarationBindings(declaration, bindings) {
       }
       break;
     case "FunctionDeclaration":
+    case "ComponentDeclaration":
     case "ClassDeclaration":
     case "TSDeclareFunction":
     case "TSEnumDeclaration":
@@ -2396,6 +2480,13 @@ function addDeclarationBindings(declaration, bindings) {
       addBindingNames(declaration.id, bindings);
       break;
   }
+}
+
+// The patterns a component's parameters bind.
+function componentBindings(component) {
+  return (component.params ?? []).map((param) =>
+    param?.type === "ComponentParameter" ? param.local : param,
+  );
 }
 
 function undefinedLocalExportDiagnostics(program) {
@@ -2780,15 +2871,15 @@ function scopeDiagnostics(program, source) {
 
   // A signature without a body (an overload, `declare function`, an abstract method) declares
   // nothing and checks no parameters, as in acorn-typescript.
-  const visitFunction = (node, declaration) => {
+  const visitFunction = (node, declaration, params = node.params ?? []) => {
     const outer = current();
     const body = node.body;
     const sequence: unknown[] = [enterFunction];
-    for (const param of node.params ?? []) patternExpressions(param, sequence);
+    for (const param of params) patternExpressions(param, sequence);
     if (body?.type === "JSXCodeBlock") {
-      sequence.push(body, () => checkParams(node.params));
+      sequence.push(body, () => checkParams(params));
     } else if (body != null) {
-      sequence.push(() => checkParams(node.params), bodyStatements(body));
+      sequence.push(() => checkParams(params), bodyStatements(body));
     }
     sequence.push(exit);
     if (declaration && node.id?.type === "Identifier") {
@@ -2803,6 +2894,12 @@ function scopeDiagnostics(program, source) {
       });
     }
     schedule(sequence);
+  };
+  // A component is a function whose name is declared before its header and body are read, and as a
+  // `const` is, even inside a function.
+  const visitComponent = (node) => {
+    if (node.id?.type === "Identifier") declareName(node.id.name, BIND_LEXICAL, node.id.start);
+    visitFunction(node, false, componentBindings(node));
   };
   const visitClass = (node, declaration) => {
     const sequence: unknown[] = [node.decorators];
@@ -2877,6 +2974,9 @@ function scopeDiagnostics(program, source) {
       case "ArrowFunctionExpression":
       case "TSEmptyBodyFunctionExpression":
         visitFunction(node, false);
+        return;
+      case "ComponentDeclaration":
+        visitComponent(node);
         return;
       case "ClassDeclaration":
         visitClass(node, true);
@@ -3292,8 +3392,16 @@ export function createTsrxCoreCompat(parser) {
       if (parserResultProgram(result) === null) {
         const notExpression = parserResultErrors(result).find(isDynamicTagNotExpression);
         if (notExpression !== undefined) throw dynamicTagNotExpressionError(notExpression, positions());
-        const unclosed = parserResultErrors(result)[0];
+        const errors = parserResultErrors(result);
+        const unclosed = collecting ? fatalNativeError(errors, source) : errors[0];
         if (isUnclosedTag(unclosed)) {
+          if (collecting && Array.isArray(options?.errors)) {
+            for (const error of errors.slice(0, errors.indexOf(unclosed))) {
+              options.errors.push(
+                toCompileError(error, resolvedFilename, positions(), "usage", source),
+              );
+            }
+          }
           throw unclosedTagFailure(unclosed, collecting, positions(), source);
         }
       }
@@ -3386,6 +3494,7 @@ export function createTsrxCoreCompat(parser) {
 
       if (nativeErrors.length > 0) {
         if (!collecting) {
+          if (program !== null) nativeErrors = withReadEnds(nativeErrors, program);
           throw strictError(nativeErrors, resolvedFilename, positions(), source);
         }
         if (Array.isArray(options?.errors)) {
@@ -3399,7 +3508,12 @@ export function createTsrxCoreCompat(parser) {
 
       if (program === null) {
         if (nativeErrors.length > 0) {
-          throw coreThrownError(nativeErrors[0], resolvedFilename, positions(), source);
+          throw coreThrownError(
+            fatalNativeError(nativeErrors, source),
+            resolvedFilename,
+            positions(),
+            source,
+          );
         }
         throw missingProgramError(resolvedFilename);
       }

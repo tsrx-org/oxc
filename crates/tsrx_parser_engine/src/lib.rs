@@ -1,5 +1,6 @@
 //! Canonical authored-TSRX reconstruction over allocator-contained OXC tapes.
 
+mod components;
 mod entry;
 mod error;
 mod grammar_result;

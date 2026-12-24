@@ -116,6 +116,7 @@ impl<'a> Scanner<'a> {
             case_expressions: Vec::new(),
             function_body_ends: Vec::new(),
             implicit_closes: Vec::new(),
+            components: crate::component_syntax::ComponentSyntax::default(),
             first_root: self.first_root,
             last_root: self.last_root,
         })

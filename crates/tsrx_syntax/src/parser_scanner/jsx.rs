@@ -147,11 +147,13 @@ impl Scanner<'_> {
             // Type arguments, `<List<string> />`, go to OXC as written, which gives them to the
             // opening element as its `typeArguments`, as `@tsrx/core` does.
             if self.bytes.get(index) == Some(&b'<') {
-                index =
+                let types_end =
                     self.type_list_end(index + 1).ok_or(ProjectionError::UnterminatedSyntax {
                         offset: to_u32(start)?,
                         construct: "JSX opening tag",
                     })?;
+                self.scan_skipped_types(index + 1, types_end)?;
+                index = types_end;
             }
         }
 

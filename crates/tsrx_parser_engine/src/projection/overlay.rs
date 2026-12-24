@@ -74,6 +74,9 @@ pub(crate) fn validate_overlay(view: OverlayView<'_>) -> Result<(), TsrxParseErr
             ControlKind::Try => validate_try_clauses(view, node_index)?,
         }
     }
+    if view.components.edits.windows(2).any(|pair| pair[1].span.start < pair[0].span.end) {
+        return Err(TsrxParseError::Unsupported("component edits are out of source order"));
+    }
     if view.jsx_text_gts.windows(2).any(|pair| pair[0] >= pair[1])
         || view.jsx_text_gts.last().is_some_and(|gt| *gt >= view.source_len)
     {

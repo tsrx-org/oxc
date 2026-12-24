@@ -19,13 +19,15 @@ pub struct MappedProjection {
     pub(super) synthetic_generator_spans: Vec<ByteSpan>,
     pub(super) synthetic_callee_spans: Vec<(u32, u32)>,
     pub(super) anchors: Vec<SyntheticAnchor>,
+    pub(super) component_edits: Vec<u32>,
 }
 
 /// Generated text that stands for one authored offset.
 ///
 /// The braces around a comment in JSX text stand for its ends, a closing tag written for an
-/// element a `}` ended early for that `}`, and the empty points where an expression control's
-/// wrapper starts and ends for the control's ends.
+/// element a `}` ended early for that `}`, the empty points where an expression control's wrapper
+/// starts and ends for the control's ends, and a `function` or `keyof` for the `component` or
+/// `renders` it is written in place of.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct SyntheticAnchor {
     pub projected: ByteSpan,
@@ -95,6 +97,12 @@ impl MappedProjection {
     #[must_use]
     pub fn synthetic_callee_spans(&self) -> &[(u32, u32)] {
         &self.synthetic_callee_spans
+    }
+
+    /// Where the text written for each of the overlay's component edits starts.
+    #[must_use]
+    pub fn component_edits(&self) -> &[u32] {
+        &self.component_edits
     }
 
     /// Generated text that stands for an authored offset, in projected order.

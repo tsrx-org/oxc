@@ -29,7 +29,10 @@ The overlay recognizes:
 - dynamic JSX tags, where the opening and closing names must refer to the
   same expression;
 - lowercase `<style>` elements, whose raw contents are carried through
-  untouched; and
+  untouched;
+- `component` declarations and `renders` types, for the parser only: it writes a
+  declaration as a function and `renders` as `keyof`, and restores the authored
+  nodes from the tree. The lint, type, and format copies refuse them; and
 - the context each of those appears in: statement, expression, direct JSX
   child, or nested.
 
@@ -38,6 +41,12 @@ and Unicode identifiers and escapes are never misread as TSRX syntax. When
 the scanner is not sure, it stops with a clear error instead of guessing.
 That covers stale scan results, orphan or reordered clauses, mismatched
 closing tags, and unsupported grammar.
+
+Bytes alone can't always tell a `renders` type from a name: `renders (a)` is a
+type in `b < renders (a) > (c)` and a call in `b < renders (a)`. The scanner
+records its likely reading, and the parser reads the file again with the other
+one when OXC's tree or its error contradicts the first. A file without the word
+is parsed once.
 
 ## Native lint path
 

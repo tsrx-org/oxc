@@ -9,6 +9,7 @@ use crate::TsrxParseError;
 
 mod access;
 mod code_blocks;
+mod components;
 mod control;
 mod css;
 mod dynamic_tags;
@@ -27,6 +28,7 @@ mod style;
 mod switch;
 mod try_catch;
 
+pub(super) use components::reconstruct_components;
 pub(super) use jsx_text::restore_jsx_text_gts;
 pub(super) use program::reconstruct_projected;
 pub(super) use spans::finalize_reachable_spans;

@@ -136,10 +136,20 @@ you already know:
 | `@switch` / `@case` / `@default` | `JSXSwitchExpression` |
 | `@try` / `@pending` / `@catch` | `JSXTryExpression` |
 | `<{expr}>` dynamic tags | `JSXElement` whose tag name is a `JSXExpressionContainer` |
+| `component Card(…) { }` | `ComponentDeclaration`, with one `ComponentParameter` for each prop |
+| `renders Card`, `renders? Card`, `renders* Card` | `TSTypeOperator` whose `operator` is `renders`, `renders?`, or `renders*` |
 
 Everything else, from elements and attributes to TypeScript types, uses the same
 node shapes as `oxc-parser`. The package re-exports the `@oxc-project/types`
 definitions so your editor can autocomplete them.
+
+A `ComponentDeclaration` has an `id`, `params`, and a `body`. In each
+`ComponentParameter`, `name` is the prop and `local` is what the body calls it,
+with its type and its default: `tag as id: string` has the name `tag` and the
+local `id: string`. `shorthand` is `true` for `title: string`, where the two are
+one name. A `...rest` parameter is a `RestElement`. With `astType: "ts"`, the
+declaration also has `typeParameters` and `rendersType`, which are `null` when
+the component has none, and the tree holds every `renders` type.
 
 ## How a parse works
 
@@ -151,6 +161,9 @@ Four steps, for a `.tsrx` file:
 2. **Copy.** Build a valid TSX copy in memory, with the TSRX controls replaced
    by placeholders and your code copied over unchanged.
 3. **Parse.** OXC parses that copy, once. There is no second parser and no fork.
+   Only a file that uses the word `renders` can need another go: in a place where
+   it could be a name or a type, such as `x = a ? (b) : renders (c)`, OXC decides,
+   and steps 1 to 3 run again if it was the other one.
 4. **Rebuild.** Placeholders become TSRX nodes again, and every position maps
    back to your original source.
 
