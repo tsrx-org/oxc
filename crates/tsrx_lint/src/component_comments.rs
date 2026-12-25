@@ -2,8 +2,8 @@
 //!
 //! The projections write a header's types behind its names, so a comment may not be on the line
 //! before the type it is about, as it is in the authored source. These reports are checked against
-//! the authored source instead. The type lane's are all checked here, because the comments OXC
-//! found have the offsets of the syntax lane's projection.
+//! the authored source instead. The type lane's are all checked here, because the syntax lane's
+//! projection doesn't have the code of a header in source order, which finding a report in it needs.
 
 use std::path::Path;
 

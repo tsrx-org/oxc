@@ -6,8 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use oxc_linter::{AllowWarnDeny, DisableDirectives};
-use oxc_span::Span;
+use oxc_linter::AllowWarnDeny;
 use rustc_hash::FxHashMap;
 
 use super::TsgolintError;
@@ -21,7 +20,6 @@ use crate::toolchain::{
 pub(crate) struct PreparedTypeBatch<'a> {
     pub(crate) payload: ProtocolPayload<'a>,
     pub(super) severities: FxHashMap<PathBuf, FxHashMap<&'static str, AllowWarnDeny>>,
-    pub(super) directives: FxHashMap<PathBuf, &'a DisableDirectives>,
 }
 
 pub(crate) fn prepare_type_batch<'a>(
@@ -32,7 +30,6 @@ pub(crate) fn prepare_type_batch<'a>(
     let mut groups = BTreeMap::<String, ProtocolConfigGroup>::new();
     let mut source_overrides: FxHashMap<String, Cow<'a, str>> = FxHashMap::default();
     let mut severities = FxHashMap::default();
-    let mut directives = FxHashMap::default();
     for file in files {
         let virtual_path = file.virtual_path.to_string_lossy().into_owned();
         source_overrides.insert(virtual_path.clone(), Cow::Borrowed(file.projected_source));
@@ -50,9 +47,6 @@ pub(crate) fn prepare_type_batch<'a>(
                 .push(virtual_path);
         }
         severities.insert(file.virtual_path.to_path_buf(), file_severities);
-        if let Some(disable_directives) = file.disable_directives {
-            directives.insert(file.virtual_path.to_path_buf(), disable_directives);
-        }
     }
     // An imported module outside the batch is only made readable, never named in a config group
     // or a tsconfig's `files`, so tsgolint resolves imports of it without linting or reporting it.
@@ -82,7 +76,6 @@ pub(crate) fn prepare_type_batch<'a>(
             report_semantic: engine.type_check_enabled(),
         },
         severities,
-        directives,
     })
 }
 
@@ -123,7 +116,6 @@ fn resolved_protocol_rules(
 pub(super) fn protocol_diagnostic(
     message: ProtocolDiagnostic,
     severities: &FxHashMap<PathBuf, FxHashMap<&'static str, AllowWarnDeny>>,
-    directives: &FxHashMap<PathBuf, &DisableDirectives>,
 ) -> Option<TypeBatchDiagnostic> {
     let virtual_path = message.file_path.map(PathBuf::from);
     if message.kind == 0 {
@@ -132,13 +124,6 @@ pub(super) fn protocol_diagnostic(
             .as_ref()
             .and_then(|path| severities.get(path))
             .and_then(|rules| rules.get(rule.as_str()))?;
-        if let (Some(path), Some(range)) = (virtual_path.as_ref(), message.range.as_ref())
-            && directives.get(path).is_some_and(|directives| {
-                directives.contains(&rule, Span::new(range.pos, range.end))
-            })
-        {
-            return None;
-        }
         let mut labels = message
             .labeled_ranges
             .into_iter()

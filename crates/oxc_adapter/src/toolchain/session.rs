@@ -4,6 +4,7 @@ use std::{
     error::Error,
     ffi::OsStr,
     fmt, io,
+    ops::Range,
     path::{Path, PathBuf},
     sync::{Arc, Mutex},
     time::Instant,
@@ -16,6 +17,7 @@ use oxc_linter::{
 };
 use oxc_parser::Parser;
 use oxc_semantic::SemanticBuilder;
+use oxc_span::Span;
 use rustc_hash::FxHashMap;
 
 use super::config::ConfigError;
@@ -148,6 +150,16 @@ pub struct LintResult {
     pub disable_directives: Option<DisableDirectives>,
 }
 
+impl LintResult {
+    /// Whether a comment turns `rule` off for a report at `range` of the source this pass linted.
+    #[must_use]
+    pub fn disables(&self, rule: &str, range: Range<u32>) -> bool {
+        self.disable_directives
+            .as_ref()
+            .is_some_and(|directives| directives.contains(rule, Span::new(range.start, range.end)))
+    }
+}
+
 #[derive(Debug)]
 pub struct TypeLintRequest<'a> {
     pub virtual_path: &'a Path,
@@ -168,7 +180,6 @@ pub struct TypeBatchFile<'a> {
     pub authored_path: &'a Path,
     pub virtual_path: &'a Path,
     pub projected_source: &'a str,
-    pub disable_directives: Option<&'a DisableDirectives>,
 }
 
 /// A module the batch imports but does not lint, readable to tsgolint at `virtual_path`.
@@ -346,6 +357,9 @@ impl LintEngine {
     /// batch. Rules are resolved against each authored path before its `.tsrx.tsx` virtual name is
     /// sent, so user overrides retain their original meaning. Each overlay is readable to
     /// tsgolint but neither linted nor reported; a linted file of the same path wins.
+    ///
+    /// Comments don't turn any of these reports off. They were read in the syntax lane's source, so
+    /// the caller asks [`LintResult::disables`] once it knows where a report is there.
     ///
     /// # Errors
     ///

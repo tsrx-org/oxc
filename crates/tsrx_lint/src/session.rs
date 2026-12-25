@@ -205,11 +205,6 @@ impl LintSession {
                     .type_projection
                     .as_ref()
                     .map_or(file.source.as_str(), TypeProjection::source),
-                disable_directives: file
-                    .syntax
-                    .disable_directives
-                    .as_ref()
-                    .filter(|_| !file.prepared.has_components()),
             })
             .collect::<Vec<_>>();
         // The `.tsrx` modules these files import but this run does not lint are made readable to
@@ -287,9 +282,8 @@ impl LintSession {
             return Err(LintError::CodeActionsWithoutFixes);
         }
         let (prepared, syntax) = run_syntax_lint(self, path, source)?;
-        let (type_diagnostics, _, _) = run_type_lint(self, path, source, &prepared, &syntax)?;
-        let translated =
-            translate_lanes(self, path, source, &prepared, syntax.diagnostics, type_diagnostics);
+        let (type_diagnostics, _, _) = run_type_lint(self, path, source, &prepared)?;
+        let translated = translate_lanes(self, path, source, &prepared, syntax, type_diagnostics);
         Ok(collect_editor_fixes(self, path, source, &prepared, &translated.diagnostics))
     }
 

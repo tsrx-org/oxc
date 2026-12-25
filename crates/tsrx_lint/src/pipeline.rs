@@ -53,11 +53,6 @@ impl PreparedSource {
         self.projection.as_ref().map_or(original, MappedProjection::source)
     }
 
-    /// Whether [`ComponentComments`] and not the type lane goes by the comments of the file.
-    pub(crate) fn has_components(&self) -> bool {
-        self.projection.as_ref().is_some_and(MappedProjection::has_components)
-    }
-
     fn projection_bytes(&self) -> usize {
         self.projection.as_ref().map_or(0, |projection| projection.source().len())
     }
@@ -89,7 +84,7 @@ pub(crate) fn lint_loaded_source(
 ) -> Result<Output, LintError> {
     let (prepared, syntax) = run_syntax_lint(session, path, source)?;
     let (diagnostics, type_aware_ns, type_aware_processes) =
-        run_type_lint(session, path, source, &prepared, &syntax)?;
+        run_type_lint(session, path, source, &prepared)?;
     finish_lint(
         session,
         path,
@@ -108,7 +103,6 @@ pub(crate) fn run_type_lint(
     path: &Path,
     source: &str,
     prepared: &PreparedSource,
-    syntax: &LintResult,
 ) -> Result<(Vec<EngineDiagnostic>, u64, u32), LintError> {
     if !session.engine.type_aware_enabled() {
         return Ok((Vec::new(), 0, 0));
@@ -121,15 +115,7 @@ pub(crate) fn run_type_lint(
         kind: prepared.source_kind,
     }]);
     let batch = session.engine.lint_type_batch(
-        &[TypeBatchFile {
-            authored_path: path,
-            virtual_path: &virtual_path,
-            projected_source,
-            disable_directives: syntax
-                .disable_directives
-                .as_ref()
-                .filter(|_| !prepared.has_components()),
-        }],
+        &[TypeBatchFile { authored_path: path, virtual_path: &virtual_path, projected_source }],
         &type_overlays(&imported),
         session.fix,
     )?;
@@ -215,19 +201,45 @@ pub(crate) fn translate_lanes(
     path: &Path,
     source: &str,
     prepared: &PreparedSource,
-    syntax: Vec<EngineDiagnostic>,
+    mut syntax: LintResult,
     types: Vec<EngineDiagnostic>,
 ) -> TranslatedDiagnostics {
-    let mut translated = translate_diagnostics(syntax, prepared.projection.as_ref());
+    let mut translated = translate_diagnostics(
+        std::mem::take(&mut syntax.diagnostics),
+        prepared.projection.as_ref(),
+    );
     let mut types = translate_type_diagnostics(types, prepared.type_projection.as_ref());
     if let Some(comments) = ComponentComments::new(session, path, source, prepared) {
         comments.retain_syntax(&mut translated.diagnostics);
         comments.retain_types(&mut types.diagnostics);
+    } else {
+        types.diagnostics.retain(|diagnostic| !turned_off(prepared, &syntax, diagnostic));
     }
     translated.diagnostics.append(&mut types.diagnostics);
     translated.suppressed = translated.suppressed.saturating_add(types.suppressed);
     translated.rejected_fixes = translated.rejected_fixes.saturating_add(types.rejected_fixes);
     translated
+}
+
+/// Whether a comment turns a translated report of the type lane off.
+///
+/// The syntax lane read the comments in its own projection. The type lane's writes more code, such
+/// as the `return` that ends a `@{` body, so the report's authored range is looked up in the former.
+fn turned_off(
+    prepared: &PreparedSource,
+    syntax: &LintResult,
+    diagnostic: &EngineDiagnostic,
+) -> bool {
+    // Its own range is a rule's last label.
+    let (Some(rule), Some(label)) = (&diagnostic.rule, diagnostic.labels.last()) else {
+        return false;
+    };
+    let authored = label.offset..label.offset.saturating_add(label.length);
+    prepared
+        .projection
+        .as_ref()
+        .map_or_else(|| Some(authored.clone()), |projection| projection.project_range(&authored))
+        .is_some_and(|range| syntax.disables(rule, range))
 }
 
 #[expect(
@@ -250,8 +262,9 @@ pub(crate) fn finish_lint(
     prepared.timings.lint_ns = syntax.timings.lint_ns;
     prepared.timings.type_aware_ns = type_aware_ns;
     let authored_diagnostics = std::mem::take(&mut prepared.authored_diagnostics);
+    let parse_count = syntax.parse_count;
     let mut translated =
-        translate_lanes(session, path, source, &prepared, syntax.diagnostics, type_diagnostics);
+        translate_lanes(session, path, source, &prepared, syntax, type_diagnostics);
     translated.diagnostics.splice(0..0, authored_diagnostics);
     let fixes = if session.fix && allow_writes {
         apply_safe_fixes(
@@ -285,7 +298,7 @@ pub(crate) fn finish_lint(
             mode: if prepared.is_tsrx { "mapped_projection" } else { "direct" },
             config_loads: 0,
             config_path: None,
-            parse_count: syntax.parse_count,
+            parse_count,
             reparse_count: fixes.reparse_count,
             files: FileCounts {
                 tsrx: u32::from(prepared.is_tsrx),
