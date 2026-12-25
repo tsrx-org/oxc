@@ -1874,6 +1874,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "tsrx_components"
+version = "0.26.0"
+dependencies = [
+ "oxc_adapter",
+ "tsrx_syntax",
+]
+
+[[package]]
 name = "tsrx_format"
 version = "0.26.0"
 dependencies = [
@@ -1883,6 +1891,7 @@ dependencies = [
  "oxc_adapter",
  "serde",
  "serde_json",
+ "tsrx_components",
  "tsrx_syntax",
 ]
 
@@ -1894,6 +1903,7 @@ dependencies = [
  "oxc_adapter",
  "serde",
  "serde_json",
+ "tsrx_components",
  "tsrx_syntax",
 ]
 

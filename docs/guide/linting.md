@@ -95,16 +95,44 @@ Three things behave differently here:
 
 [Configuration](/integrations/configuration) lists every supported field.
 
+## Component declarations
+
+A rule sees a [`component` declaration](/guide/tsrx-syntax#component-declarations)
+as a function that takes one props object, which is also what it compiles to:
+
+```tsrx no-playground
+component Card(title: string, size: number = 1) renders Header { … }
+function Card({ title, size = 1 }: { title: string; size?: number }) { … }
+```
+
+So `max-params` counts one parameter, `default-param-last` has nothing to say
+about a prop with a default, and an unused prop is an unused variable. The rules
+for hooks and for React components treat it as a function component. Rules that
+only ask for another form of function, or for a return type, don't apply:
+`func-style`, `react/function-component-definition`,
+`typescript/explicit-function-return-type`, and
+`typescript/explicit-module-boundary-types`.
+
+Reports and fixes are on the source you wrote. A disable comment covers what is
+on its line or the next line there, in a header over several lines too. A fix
+that would have to change a prop's name, or remove its default, is left out,
+because it would change the component's props.
+
+The `jsdoc` rules document a prop as they do for a function that takes a props
+object, so with `@param props.title`.
+
+In a type-aware run, `<Card title="a" />` is checked against the props, also
+from another file. A `renders` type is checked as far as a lint rule can use it:
+it is an element (or nothing, or a list, with `renders?` and `renders*`), and the
+names in it have to exist. Whether it is an element *of that component* is for
+`tsrx-tsc` and the editor to say, which run the full check.
+
 ## What is tested
 
 Tests prove that `no-debugger` and `no-unused-vars` report at the right line and
 column in your file, and that `no-var` fixes apply correctly, inside every
 control-flow form (`@if`, `@for`, `@switch`, `@try`). Type-aware linting has its
 own suite covering the same ground.
-
-A file with a [`component` declaration or a `renders`
-type](/guide/tsrx-syntax#component-declarations) is reported as unsupported, with
-the position, and the rest of the run lints.
 
 What is *not* claimed: that every OXC rule behaves identically around the
 placeholders. That stays unclaimed until it is proven.

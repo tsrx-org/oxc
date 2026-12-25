@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::{
     model::ByteSpan,
-    projection_view::{ProjectionSegment, ProjectionView},
+    projection_view::{ProjectionSegment, ProjectionView, map_endpoint},
 };
 
 /// Legal TSX plus an affine map for ranges copied byte-for-byte from authored TSRX.
@@ -15,7 +15,22 @@ pub struct MappedProjection {
     pub(super) dynamic_offsets: Vec<u32>,
     pub(super) synthetic_generator_spans: Vec<ByteSpan>,
     pub(super) synthetic_callee_spans: Vec<(u32, u32)>,
+    /// The header of each component, in source order.
+    pub(super) component_headers: Vec<ComponentHeader>,
 }
+
+/// One component up to its body, which the projection writes as a function's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct ComponentHeader {
+    /// Where the projection has it.
+    pub(super) start: u32,
+    pub(super) end: u32,
+    pub(super) authored: ByteSpan,
+}
+
+/// The lengths of `component` and of the `function` the projection writes for it.
+pub(super) const AUTHORED_KEYWORD: u32 = 9;
+pub(super) const PROJECTED_KEYWORD: u32 = 8;
 
 /// Legal TSX for TypeScript-Go plus an authored-byte map.
 ///
@@ -91,14 +106,7 @@ impl TypeProjection {
     }
 
     fn map_endpoint(&self, point: u32, start: bool) -> Option<u32> {
-        self.segments.iter().find_map(|segment| {
-            let contains = if start {
-                segment.projected.start <= point && point < segment.projected.end
-            } else {
-                segment.projected.start < point && point <= segment.projected.end
-            };
-            contains.then(|| segment.original_start + (point - segment.projected.start))
-        })
+        map_endpoint(&self.segments, point, start)
     }
 }
 
@@ -127,6 +135,61 @@ impl MappedProjection {
 
     fn map_range_with(&self, range: Range<u32>, require_fixable: bool) -> Option<Range<u32>> {
         map_single_segment(&self.segments, range, require_fixable)
+    }
+
+    /// Whether the source has a component.
+    #[must_use]
+    pub const fn has_components(&self) -> bool {
+        !self.component_headers.is_empty()
+    }
+
+    /// Whether an authored offset is in a component before its body.
+    #[must_use]
+    pub fn is_in_component_header(&self, offset: u32) -> bool {
+        self.component_headers
+            .iter()
+            .any(|header| header.authored.start <= offset && offset < header.authored.end)
+    }
+
+    /// Maps a projected range that a component's header keeps out of one segment: a part of the
+    /// header, a component, or code with components in it.
+    ///
+    /// Everything outside the headers must be unchanged authored source.
+    #[must_use]
+    pub fn map_component_range(&self, range: Range<u32>) -> Option<Range<u32>> {
+        let mut headers = self
+            .component_headers
+            .iter()
+            .filter(|header| header.start < range.end && range.start < header.end)
+            .peekable();
+        headers.peek()?;
+        let opening = self.component_headers.iter().find(|header| header.start == range.start);
+        let start = match opening {
+            Some(header) if range.end == header.start + PROJECTED_KEYWORD => {
+                let start = header.authored.start;
+                return Some(start..start + AUTHORED_KEYWORD);
+            }
+            Some(header) => header.authored.start,
+            None => map_endpoint(&self.segments, range.start, true)?,
+        };
+        let end = map_endpoint(&self.segments, range.end, false)?;
+        let mut length = range.end - range.start;
+        let mut measured = range.start;
+        for header in headers {
+            if header.start <= range.start && range.end <= header.end {
+                return (start < end).then_some(start..end);
+            }
+            if header.start < range.start || header.end >= range.end {
+                return None;
+            }
+            // A component in a default is a part of the header around it.
+            if header.start >= measured {
+                length -= header.end - header.start;
+                length += header.authored.end - header.authored.start;
+                measured = header.end;
+            }
+        }
+        (end.checked_sub(start)? == length).then_some(start..end)
     }
 
     /// Returns the collision-free synthetic dynamic-tag namespace and expected tag count.

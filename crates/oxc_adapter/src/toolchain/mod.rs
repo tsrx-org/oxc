@@ -1,7 +1,9 @@
 //! Lint, format, type-aware, and editor surfaces enabled by the default `toolchain` feature.
 
+mod components;
 mod config;
 mod diagnostics;
+mod directives;
 mod engine;
 mod format;
 mod imports;
@@ -9,12 +11,18 @@ mod session;
 mod timings;
 mod tsgolint;
 
+pub use components::{
+    ComponentFunction, ComponentFunctionParameter, ComponentRejection, ComponentTree,
+    FormattedComponents, FormattedFunction, FormattedOperator, ParameterShape,
+    find_formatted_components, read_component_tree,
+};
 pub use config::{ConfigError, JsPluginFreeLintConfig, lint_config_without_js_plugins};
 pub use diagnostics::{EngineDiagnostic, EngineFix, EngineSpan};
+pub use directives::AuthoredDirectives;
 pub use engine::{LintEngine, LintEngineOptions};
 pub use format::{
     EngineFormatResult, FormatError, FormatOptionError, FormatOptions, FormatRequest,
-    count_expanded_objects, format, parses_projection, write_check_report_path,
+    count_expanded_objects, format, write_check_report_path,
 };
 pub use imports::module_specifiers;
 pub use session::{

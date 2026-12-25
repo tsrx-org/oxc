@@ -1,8 +1,13 @@
 //! Moving diagnostics out of projected coordinates back onto the author's source, and dropping
 //! the ones that landed in generated scaffolding the author never wrote.
 
+use std::borrow::Cow;
+
 use oxc_adapter::{DYNAMIC_TAG_EXPRESSION_CODE, EngineDiagnostic};
-use tsrx_syntax::{MappedProjection, TypeProjection, project_for_lint, scan_for_parser};
+use tsrx_components::settle_components;
+use tsrx_syntax::{
+    MappedProjection, TypeProjection, project_for_lint, readable_types, scan_for_parser,
+};
 
 /// One diagnostic label range, in bytes.
 ///
@@ -34,7 +39,9 @@ impl PluginProjection {
     /// projected. The native lane reports that failure as the file's own diagnostic already, so
     /// the plugin lane simply contributes nothing for such a file.
     pub fn new(source: &str) -> Result<Self, String> {
-        let overlay = scan_for_parser(source).map_err(|error| error.to_string())?;
+        let overlay = scan_for_parser(source)
+            .and_then(|overlay| settle_components(source, overlay))
+            .map_err(|error| error.to_string())?;
         let projection = project_for_lint(source, &overlay).map_err(|error| error.to_string())?;
         Ok(Self { projection })
     }
@@ -52,6 +59,7 @@ impl PluginProjection {
     #[must_use]
     pub fn map_labels(&self, labels: &[PluginLabel]) -> Option<Vec<PluginLabel>> {
         map_projection_labels(&self.projection, labels)
+            .or_else(|| map_component_labels(&self.projection, None, labels))
     }
 
     /// Map one label that runs to the end of everything this projection copied.
@@ -123,6 +131,31 @@ fn map_projection_labels(
     Some(mapped)
 }
 
+/// Map the labels of a report on whole components, or on code with components in it.
+///
+/// [`map_projection_labels`] drops one, because the projection writes a component's header another
+/// way. A rule about the form of a function has nothing to say about a component, which has one
+/// form only.
+fn map_component_labels(
+    projection: &MappedProjection,
+    rule: Option<&str>,
+    labels: &[PluginLabel],
+) -> Option<Vec<PluginLabel>> {
+    if labels.is_empty() || matches!(rule, Some("func-style" | "function-component-definition")) {
+        return None;
+    }
+    labels
+        .iter()
+        .map(|label| {
+            let range = label.offset..label.offset.saturating_add(label.length);
+            let authored = projection
+                .map_range(range.clone())
+                .or_else(|| projection.map_component_range(range))?;
+            Some(PluginLabel { offset: authored.start, length: authored.end - authored.start })
+        })
+        .collect()
+}
+
 /// Map each label by its two ends alone, for a report whose ends are authored tokens.
 ///
 /// An invalid dynamic tag part starts and ends on authored tokens, but may span a nested element
@@ -174,7 +207,10 @@ pub(crate) fn translate_diagnostics(
             .iter()
             .map(|label| PluginLabel { offset: label.offset, length: label.length })
             .collect::<Vec<_>>();
-        let mapped = map_projection_labels(projection, &ranges).or_else(|| {
+        let mapped = map_projection_labels(projection, &ranges);
+        let mapped = mapped
+            .or_else(|| map_component_labels(projection, diagnostic.rule.as_deref(), &ranges));
+        let mapped = mapped.or_else(|| {
             (diagnostic.code == DYNAMIC_TAG_EXPRESSION_CODE)
                 .then(|| map_authored_endpoints(projection, &ranges))
                 .flatten()
@@ -221,9 +257,17 @@ pub(crate) fn translate_diagnostics(
 }
 
 pub(crate) fn translate_type_diagnostics(
-    diagnostics: Vec<EngineDiagnostic>,
+    mut diagnostics: Vec<EngineDiagnostic>,
     projection: Option<&TypeProjection>,
 ) -> TranslatedDiagnostics {
+    for diagnostic in &mut diagnostics {
+        let labels = diagnostic.labels.iter_mut().filter_map(|label| label.message.as_mut());
+        for text in labels.chain([&mut diagnostic.message]) {
+            if let Cow::Owned(readable) = readable_types(text) {
+                *text = readable;
+            }
+        }
+    }
     let Some(projection) = projection else {
         return TranslatedDiagnostics { diagnostics, ..TranslatedDiagnostics::default() };
     };

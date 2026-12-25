@@ -1,5 +1,6 @@
 //! Native lint orchestration and identity-only TSRX fix mapping.
 
+mod component_comments;
 mod error;
 mod fixes;
 mod imports;
@@ -18,3 +19,4 @@ pub use report::{
 };
 pub use session::LintSession;
 pub use translate::{PluginLabel, PluginProjection};
+pub use tsrx_components::settle_components;

@@ -147,9 +147,9 @@ normal parse throws the first error, and `collect` and `loose` mode record it
 and keep the tree. The rules that `@tsrx/core` checks after parsing, such as a
 component declared in another component, are not reported here.
 
-Only the parser reads this syntax so far. The linter and the formatter stop at
-the first `component` declaration or `renders` type in a file and leave the file
-as it is. See [Limitations](/reference/limitations#syntax).
+The linter sees a component as [a function of one props
+object](/guide/linting#component-declarations), and the formatter [lays it out
+like a function](/guide/formatting#component-declarations).
 
 ## Raw style elements
 

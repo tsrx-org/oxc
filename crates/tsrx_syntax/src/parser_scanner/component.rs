@@ -9,7 +9,7 @@
 use crate::{
     component_syntax::{
         ComponentDeclaration, ComponentEdit, ComponentEditKind, ComponentError, ComponentErrorKind,
-        ComponentParameter, ComponentParameterKind, ComponentSyntax, RendersOperator,
+        ComponentParameter, ComponentParameterKind, ParameterBinding, RendersOperator,
         RendersReading, RendersSign, authored_name,
     },
     diagnostics::{ProjectionError, to_u32},
@@ -83,15 +83,6 @@ const KEYWORD_TYPES: &[&[u8]] = &[
     b"unknown",
     b"void",
 ];
-
-/// Where a scan reads a word the other way than it would by itself, in ascending order.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ComponentReadings {
-    /// Offsets of `component` words that are names.
-    pub component_names: Vec<u32>,
-    /// Offsets of `renders` words whose likely reading is the wrong one.
-    pub flipped_renders: Vec<u32>,
-}
 
 /// What a region's scan keeps while it passes `component` headers and types.
 #[derive(Default)]
@@ -381,6 +372,8 @@ impl Scanner<'_> {
         self.components.declarations.push(ComponentDeclaration {
             keyword: to_u32(keyword)?,
             name: ByteSpan::new(to_u32(name)?, to_u32(name_end)?),
+            parameters: ByteSpan::default(),
+            body: ByteSpan::default(),
         });
         self.push_component_edit(
             ComponentEditKind::Keyword,
@@ -627,6 +620,7 @@ impl Scanner<'_> {
             name: span,
             local: to_u32(local)?,
             optional_end: None,
+            binding: ParameterBinding::default(),
         });
         if kind == ComponentParameterKind::Rest || span.is_empty() {
             return Ok(());
@@ -809,6 +803,7 @@ impl Scanner<'_> {
                 Some(operand) => self.skip_space(operand.end)? + 1,
                 None => first_token_end,
             })?,
+            in_condition: false,
         });
         Ok(())
     }
@@ -1150,44 +1145,6 @@ impl Scanner<'_> {
             previous_end = token_end;
         }
         Ok(())
-    }
-
-    /// Where the source first uses `component` or `renders` as more than a name, for a projection
-    /// that can write neither, as far as the tokens tell.
-    ///
-    /// Such a projection copies a `renders` that may be a name, because a parse can tell. Only for
-    /// one in an expression's type arguments it can't: TSX reads `f<renders (A)>(b)` as two
-    /// comparisons.
-    pub(crate) fn first_component_syntax(
-        &self,
-        components: &ComponentSyntax,
-    ) -> Option<(u32, &'static str)> {
-        let declaration = components
-            .declarations
-            .iter()
-            .map(|declaration| declaration.keyword)
-            .chain(components.errors.iter().map(|error| error.span.start))
-            .min();
-        let operators = components.renders.iter().filter(|renders| renders.reading.is_operator());
-        let operators = operators.collect::<Vec<_>>();
-        let last = operators.last().map_or(0, |renders| renders.word as usize);
-        let argument = (0..last)
-            .filter(|&start| self.bytes[start] == b'<')
-            .filter_map(|start| {
-                let arguments = start..self.typed_list_end(start, false)?;
-                operators
-                    .iter()
-                    .map(|renders| renders.word)
-                    .find(|&at| arguments.contains(&(at as usize)))
-            })
-            .min();
-        let certain = operators.iter().find(|renders| renders.certain).map(|renders| renders.word);
-        match (declaration, certain.into_iter().chain(argument).min()) {
-            (Some(at), other) if other.is_none_or(|other| at < other) => {
-                Some((at, "`component` declaration"))
-            }
-            (_, at) => Some((at?, "`renders` type")),
-        }
     }
 
     fn push_component_edit(

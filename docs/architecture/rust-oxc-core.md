@@ -30,9 +30,7 @@ The overlay recognizes:
   same expression;
 - lowercase `<style>` elements, whose raw contents are carried through
   untouched;
-- `component` declarations and `renders` types, for the parser only: it writes a
-  declaration as a function and `renders` as `keyof`, and restores the authored
-  nodes from the tree. The lint, type, and format copies refuse them; and
+- `component` declarations and `renders` types; and
 - the context each of those appears in: statement, expression, direct JSX
   child, or nested.
 
@@ -44,9 +42,25 @@ closing tags, and unsupported grammar.
 
 Bytes alone can't always tell a `renders` type from a name: `renders (a)` is a
 type in `b < renders (a) > (c)` and a call in `b < renders (a)`. The scanner
-records its likely reading, and the parser reads the file again with the other
-one when OXC's tree or its error contradicts the first. A file without the word
-is parsed once.
+records its likely reading, and the file is read again with the other one when
+OXC's tree or its error contradicts the first. The parser does this as it parses.
+The linter and the formatter do it before they write their own copy of the file,
+which takes them one more parse. A file without either word is parsed once.
+`crates/tsrx_components` does that for both, because `oxc_adapter` knows nothing
+of TSRX's scanner.
+
+Each lane writes the syntax its own way:
+
+- The parser writes a declaration as a function and `renders` as `keyof`, and
+  restores the authored nodes from the tree.
+- The linter writes a declaration as a function of one props object, as
+  `@tsrx/core` compiles it. The names and defaults stay in order in the pattern,
+  and the types follow in the object's type. A `renders` type is a reference to a
+  helper type that is an element, so its operand still counts as a use of each
+  component. The type lane declares the helpers after the module.
+- The formatter writes a declaration as a function with a parameter for each
+  prop. Names stand in for what TSX doesn't have there, such as `'data-id' as id`,
+  and each has the width of the authored text, so lines break where they should.
 
 ## Native lint path
 
@@ -60,9 +74,10 @@ is parsed once.
   output ranges are your original bytes, so OXC lints the exact bytes you
   wrote.
 - A diagnostic must land entirely on your bytes or it is suppressed and
-  counted. A fix must be marked safe, land in one exact authored range, and
-  survive a rescan, TSX copy, and reparse of the edited file before
-  anything is written. A fix that would touch the generated glue code, or
+  counted. One on a whole component, or on code with a component in it, lands on
+  the authored declaration. A fix must be marked safe, land in one exact
+  authored range, and survive a rescan, TSX copy, and reparse of the edited file
+  before anything is written. A fix that would touch the generated glue code, or
   cross between authored and generated ranges, is rejected.
 - Dynamic tag names are validated as real expressions during the single OXC
   parse of the file.

@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use crate::{
+    component_readings::ComponentReadings,
     component_syntax::ComponentSyntax,
     diagnostics::{ProjectionError, to_u32},
     model::{
@@ -13,7 +14,6 @@ use crate::{
     },
 };
 
-use super::component::ComponentReadings;
 use super::stack::TinyStack;
 use super::surrogates::SurrogateProbes;
 

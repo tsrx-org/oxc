@@ -11,12 +11,15 @@ use std::borrow::Cow;
 
 use crate::{diagnostics::ProjectionError, model::Overlay};
 
-pub use components::copied_renders_type;
-pub use format::{FormatProjection, project_for_format};
-pub use lift::lift_formatted;
+pub use format::{
+    FormatProjection, FormatProjectionOptions, project_for_format, project_for_format_with_options,
+};
+pub use lift::{
+    ComponentSites, FunctionSite, OperatorSite, ParameterSite, lift_components, lift_formatted,
+};
 pub use lint::{project, project_for_lint};
 pub use mapping::{MappedProjection, TypeProjection};
-pub use types::project_for_types;
+pub use types::{project_for_types, readable_types};
 
 fn parser_overlay<'a>(
     source: &str,
@@ -28,6 +31,6 @@ fn parser_overlay<'a>(
     } else {
         Cow::Owned(crate::scan_for_parser(source)?)
     };
-    components::refuse_component_syntax(source, &overlay)?;
+    components::require_settled(&overlay)?;
     Ok(overlay)
 }

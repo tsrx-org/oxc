@@ -1,10 +1,9 @@
 //! `component` declarations and `renders` types: what the parser scanner records, the TSX the
-//! parser's projection writes for them, and the projections that refuse them.
+//! parser's projection writes for them.
 
 use tsrx_syntax::{
-    ComponentErrorKind, ComponentParameterKind, ComponentReadings, ProjectionError, RendersReading,
-    RendersSign, project_for_format, project_for_lint, project_for_parser, project_for_types,
-    scan_for_parser, scan_for_parser_with_readings,
+    ComponentErrorKind, ComponentParameterKind, ComponentReadings, RendersReading, RendersSign,
+    project_for_parser, scan_for_parser, scan_for_parser_with_readings,
 };
 
 /// The parser's projection of `source`.
@@ -17,20 +16,6 @@ fn projected(source: &str) -> String {
 fn renders(source: &str) -> Vec<(RendersSign, RendersReading)> {
     let overlay = scan_for_parser(source).unwrap();
     overlay.components().renders.iter().map(|word| (word.sign, word.reading)).collect()
-}
-
-/// Where the lint, type, and format projections refuse `source`, and what they call it.
-fn refusal(source: &str) -> Option<(u32, &'static str)> {
-    let overlay = scan_for_parser(source).unwrap();
-    let refused = |result: Result<(), ProjectionError>| match result {
-        Ok(()) => None,
-        Err(ProjectionError::UnsupportedSyntax { offset, construct }) => Some((offset, construct)),
-        Err(error) => panic!("{source:?}: {error}"),
-    };
-    let lint = refused(project_for_lint(source, &overlay).map(drop));
-    assert_eq!(refused(project_for_types(source, &overlay).map(drop)), lint, "{source:?}");
-    assert_eq!(refused(project_for_format(source, &overlay).map(drop)), lint, "{source:?}");
-    lint
 }
 
 #[test]
@@ -85,7 +70,6 @@ fn a_word_on_the_next_line_can_belong_to_a_declaration() {
     ] {
         let overlay = scan_for_parser(source).unwrap();
         assert!(overlay.components().is_empty(), "{source:?}");
-        assert_eq!(refusal(source), None, "{source:?}");
     }
     for before in ["a // import\ntype", "a.import\ntype", "a.let", "a?. /* b */ class", "let type"]
     {
@@ -129,7 +113,6 @@ fn the_words_are_names_where_tsx_gives_them_a_meaning() {
         assert!(components.declarations.is_empty(), "{source:?}: {components:?}");
         assert!(components.errors.is_empty(), "{source:?}: {components:?}");
         assert!(components.edits.is_empty(), "{source:?}: {components:?}");
-        assert_eq!(refusal(source), None, "{source:?}");
         assert_eq!(projected(source), source);
     }
 }
@@ -216,24 +199,5 @@ fn header_errors_are_recorded_with_what_core_says() {
             "{source:?}"
         );
         assert_eq!(error.message(source), message);
-    }
-}
-
-#[test]
-fn the_other_projections_refuse_what_they_cannot_write() {
-    for (source, refused) in [
-        ("export component Foo() { }", (7, "`component` declaration")),
-        ("async component Foo() { }", (0, "`component` declaration")),
-        ("let x: renders A; component Foo() { }", (7, "`renders` type")),
-        ("let x: A = b as renders* C;", (16, "`renders` type")),
-        // TSX reads these type arguments as comparisons.
-        ("f<renders (A | B)>(c);", (2, "`renders` type")),
-        ("f<A, renders* B>(c)", (5, "`renders` type")),
-        ("new Foo<{ a: renders (A) }>();", (13, "`renders` type")),
-    ] {
-        assert_eq!(refusal(source), Some(refused), "{source:?}");
-    }
-    for source in ["x = a < renders(b) || c > (d);", "for (; i < renders(a); i++) { b > (c); }"] {
-        assert_eq!(refusal(source), None, "{source:?}");
     }
 }

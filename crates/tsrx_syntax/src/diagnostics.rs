@@ -1,5 +1,7 @@
 use std::{error::Error, fmt};
 
+use crate::model::ByteSpan;
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProjectionError {
     SourceTooLarge,
@@ -25,6 +27,12 @@ pub enum ProjectionError {
         offset: u32,
         name: String,
     },
+    /// A syntax error in a source with a `component` or a `renders` type, with the message of
+    /// `@tsrx/core` or of OXC.
+    InvalidSyntax {
+        span: ByteSpan,
+        message: String,
+    },
     MarkerSpaceExhausted,
     MarkerMissing {
         index: usize,
@@ -49,11 +57,11 @@ pub enum ProjectionError {
 impl ProjectionError {
     /// The authored-source UTF-8 byte offset this failure points at, when it has one.
     ///
-    /// Five variants carry an offset; the other nine describe a whole-source or marker-level
+    /// Six variants carry an offset; the other nine describe a whole-source or marker-level
     /// failure with no position. Every offset is an index into the `&str` handed to [`crate::scan`]
     /// and is taken at a token start, so it always lands on a character boundary. This accessor
     /// exists so a caller that needs the position never has to re-parse the [`fmt::Display`] text,
-    /// which embeds the offset in three different places across four templates and leaves it out
+    /// which embeds the offset in three different places across five templates and leaves it out
     /// of `@tsrx/core`'s `UnclosedTag` message.
     #[must_use]
     pub const fn byte_offset(&self) -> Option<u32> {
@@ -63,6 +71,7 @@ impl ProjectionError {
             | Self::UnterminatedSyntax { offset, .. }
             | Self::MalformedSyntax { offset, .. }
             | Self::UnclosedTag { offset, .. } => Some(*offset),
+            Self::InvalidSyntax { span, .. } => Some(span.start),
             Self::SourceTooLarge
             | Self::MarkerSpaceExhausted
             | Self::MarkerMissing { .. }
@@ -94,6 +103,9 @@ impl fmt::Display for ProjectionError {
             }
             Self::UnclosedTag { name, .. } => {
                 formatter.write_str(&crate::model::unclosed_tag_message(name))
+            }
+            Self::InvalidSyntax { span, message } => {
+                write!(formatter, "invalid TSRX at byte {}: {message}", span.start)
             }
             Self::MarkerSpaceExhausted => {
                 formatter.write_str("unable to create a collision-free TSRX marker namespace")
@@ -129,6 +141,7 @@ pub(crate) fn to_u32(value: usize) -> Result<u32, ProjectionError> {
 #[cfg(test)]
 mod tests {
     use super::ProjectionError;
+    use crate::model::ByteSpan;
 
     #[test]
     fn byte_offset_covers_exactly_the_positioned_variants() {
@@ -137,12 +150,16 @@ mod tests {
             ProjectionError::UnsupportedSyntax { offset: 7, construct: "construct" },
             ProjectionError::UnterminatedSyntax { offset: 7, construct: "construct" },
             ProjectionError::MalformedSyntax { offset: 7, expected: "expected" },
+            ProjectionError::InvalidSyntax {
+                span: ByteSpan::new(7, 9),
+                message: "message".to_string(),
+            },
         ];
         for error in &positioned {
             assert_eq!(error.byte_offset(), Some(7), "{error}");
-            // The accessor must agree with the offset the message already prints. Two of these
-            // four templates end with it and `MalformedSyntax` buries it mid-string, which is
-            // exactly why re-parsing the text is the wrong way to read it.
+            // The accessor must agree with the offset the message already prints. Three of these
+            // five templates end with it and the other two bury it mid-string, which is exactly
+            // why re-parsing the text is the wrong way to read it.
             assert!(error.to_string().contains("byte 7"), "{error}");
         }
 

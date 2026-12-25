@@ -129,12 +129,25 @@ has no home there once the tag is restored, so it is moved in front of the tag
 as a comment-only child, `{/* note */}`, and formatted like any other comment,
 including by `jsdoc`.
 
-## Component declarations are refused, not formatted
+## Component declarations
 
-The formatter can't print a [`component` declaration or a `renders`
-type](/guide/tsrx-syntax#component-declarations) yet. It stops with the position
-of the first one, before anything is written, and never prints it as something
-else.
+A [`component` declaration](/guide/tsrx-syntax#component-declarations) is laid
+out like a function: the props stay on one line if they fit, and get a line each
+if they don't. A `renders` type breaks like a union.
+
+```tsrx no-playground
+export component Panel(
+  title: string,
+  "data-id" as id?: string,
+  ...rest: PanelProps
+) renders? (Header | Footer) @{
+  <Header {title} {id} {...rest} />;
+}
+```
+
+A quoted prop name stays quoted, with the quotes `singleQuote` asks for. After formatting,
+the result is read again and has to have the same components, props, and render
+types as your file. If it doesn't, the file is not written.
 
 ## CSS inside `<style>` is preserved, not formatted
 

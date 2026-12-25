@@ -1,24 +1,7 @@
 //! The affine offset map. A projected offset translates back only where a byte was copied
 //! verbatim; a generated gap is never resolved approximately to either side.
 
-use tsrx_syntax::ProjectionSegment;
-
-pub(crate) fn map_endpoint(
-    segments: &[ProjectionSegment],
-    point: u32,
-    is_start: bool,
-) -> Option<u32> {
-    let index = segments.partition_point(|segment| {
-        if is_start { segment.projected.start <= point } else { segment.projected.start < point }
-    });
-    let segment = segments.get(index.checked_sub(1)?)?;
-    let contains = if is_start {
-        segment.projected.start <= point && point < segment.projected.end
-    } else {
-        segment.projected.start < point && point <= segment.projected.end
-    };
-    contains.then(|| segment.original_start + (point - segment.projected.start))
-}
+use tsrx_syntax::{ProjectionSegment, map_endpoint};
 
 /// Maps a complete span only when every byte belongs to one unchanged authored segment.
 ///
@@ -60,13 +43,6 @@ pub(crate) fn map_affine_span(
         let start = segment.original_start + (span.start - segment.projected.start);
         tsrx_tape_schema::TapeSpan::new(start, start + (span.end - span.start))
     })
-}
-
-pub(crate) fn project_authored_start(segments: &[ProjectionSegment], point: u32) -> Option<u32> {
-    let index = segments.partition_point(|segment| segment.original_start <= point);
-    let segment = segments.get(index.checked_sub(1)?)?;
-    let original_end = segment.original_start + (segment.projected.end - segment.projected.start);
-    (point < original_end).then(|| segment.projected.start + (point - segment.original_start))
 }
 
 pub(crate) fn project_authored_end(segments: &[ProjectionSegment], point: u32) -> Option<u32> {

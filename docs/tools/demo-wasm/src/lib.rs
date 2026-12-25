@@ -84,7 +84,9 @@ pub fn format(source: String) -> String {
 /// with `types = true`), `{ "error" }` on failure.
 #[napi]
 pub fn project(source: String, types: bool) -> String {
-    let overlay = match tsrx_syntax::scan(&source) {
+    let overlay = match tsrx_syntax::scan_for_parser(&source)
+        .and_then(|overlay| tsrx_lint::settle_components(&source, overlay))
+    {
         Ok(overlay) => overlay,
         Err(error) => return error_json(&error.to_string()),
     };

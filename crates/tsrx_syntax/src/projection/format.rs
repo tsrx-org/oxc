@@ -6,7 +6,12 @@ use crate::{
     },
 };
 
-use super::{builder::build_projection, marker::structural_fingerprint, parser_overlay};
+use super::{
+    builder::build_projection,
+    components::{ComponentStandIns, format_rewrites},
+    marker::structural_fingerprint,
+    parser_overlay,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct WrapperManifest {
@@ -120,12 +125,30 @@ pub struct FormatProjection {
     /// Each shorthand attribute's authored name, which the lift writes back for a reserved word.
     pub(super) shorthand_names: Vec<String>,
     pub(super) shape_fingerprint: u128,
+    /// What stands for `component` declarations and `renders` types.
+    pub(super) components: Option<Box<ComponentStandIns>>,
+}
+
+/// The options of the formatter that a projection depends on.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct FormatProjectionOptions {
+    /// Whether Oxfmt prefers single quotes. A component's quoted prop name has no place in TSX, so
+    /// the projection and the lift write it.
+    pub single_quotes: bool,
 }
 
 impl FormatProjection {
     #[must_use]
     pub fn source(&self) -> &str {
         &self.projected
+    }
+
+    /// The letter that marks what stands for `component` declarations and `renders` types, when the
+    /// source has any. [`super::lift_components`] then has to run before
+    /// [`super::lift_formatted`].
+    #[must_use]
+    pub fn component_marker(&self) -> Option<char> {
+        self.components.as_ref().map(|components| components.marker)
     }
 
     #[must_use]
@@ -171,9 +194,29 @@ pub fn project_for_format(
     source: &str,
     overlay: &Overlay,
 ) -> Result<FormatProjection, ProjectionError> {
+    project_for_format_with_options(source, overlay, FormatProjectionOptions::default())
+}
+
+/// [`project_for_format`] for a formatter with these options.
+///
+/// # Errors
+///
+/// Returns the failures of [`project_for_format`].
+pub fn project_for_format_with_options(
+    source: &str,
+    overlay: &Overlay,
+    options: FormatProjectionOptions,
+) -> Result<FormatProjection, ProjectionError> {
     let overlay = parser_overlay(source, overlay)?;
     let overlay = overlay.as_ref();
-    let built = build_projection(source, overlay, false)?;
+    let components = format_rewrites(source, overlay, options.single_quotes)?;
+    let rewrites = components.as_ref().map_or(&[][..], |components| &components.rewrites);
+    let mut built = build_projection(source, overlay, false, rewrites)?;
+    let written = std::mem::take(&mut built.written_rewrites);
+    if written.len() != rewrites.len() {
+        return Err(ProjectionError::StructuralMismatch);
+    }
+    let components = components.map(|components| Box::new(components.into_stand_ins(&written)));
     let mut try_slots = vec![NONE; overlay.nodes.len()];
     for (slot, manifest) in built.tries.iter().enumerate() {
         try_slots[manifest.node as usize] = to_u32(slot)?;
@@ -241,6 +284,7 @@ pub fn project_for_format(
             })
             .collect::<Result<_, _>>()?,
         shape_fingerprint: structural_fingerprint(overlay),
+        components,
     })
 }
 

@@ -13,7 +13,6 @@ mod text;
 
 pub(super) use comments::reconstruct_comments;
 pub(super) use gaps::validate_projection;
-pub(super) use mapping::{
-    map_affine_span, map_endpoint, project_authored_end, project_authored_start,
-};
+pub(super) use mapping::{map_affine_span, project_authored_end};
 pub(super) use overlay::validate_overlay;
+pub(super) use tsrx_syntax::{map_endpoint, project_authored_start};

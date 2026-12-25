@@ -366,3 +366,62 @@ test('a file OXC cannot parse is a named, positioned error and the rest of the b
   assert.ok(report.diagnostics.some((item) => item.filename.endsWith('clean.tsrx') && item.code.includes('no-debugger')), 'the other file still reports');
   await rm(directory, { recursive: true, force: true });
 });
+
+test('lints and fixes a component as a function of its props', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'oxc-tsrx-component-'));
+  const file = join(directory, 'Card.tsrx');
+  const config = join(directory, '.oxlintrc.json');
+  const source = `import { Header } from './Header.tsrx';
+export component Card(
+  'data-é' as title: string,
+  size: number = 1,
+  // oxlint-disable-next-line typescript/no-explicit-any
+  first: any,
+  second: any,
+  unused?: renders? Header,
+) renders Header {
+  var label = title;
+  if (first) { useState(second); }
+  return <Header>{label}{size}</Header>;
+}
+`;
+  await writeFile(file, source);
+  await writeFile(
+    config,
+    JSON.stringify({
+      plugins: ['typescript', 'react'],
+      categories: { correctness: 'off' },
+      rules: {
+        'max-params': ['error', 1],
+        'default-param-last': 'error',
+        'no-unused-vars': 'error',
+        'no-var': 'error',
+        'react/rules-of-hooks': 'error',
+        'typescript/no-explicit-any': 'error',
+        'typescript/explicit-function-return-type': 'error',
+      },
+    }),
+  );
+  const result = await run(['--format=json', '--config', config, file]);
+  assert.equal(result.code, 1, result.stderr || result.stdout);
+  const bytes = Buffer.from(source);
+  const reports = parseJsonOutput(result).diagnostics.map(({ rule, labels }) => {
+    const { offset, length } = labels[0].span;
+    return [offset, rule, bytes.subarray(offset, offset + length).toString()];
+  });
+  const at = (text, before = '') => byteOffset(source, before + text) + Buffer.byteLength(before);
+  assert.deepEqual(
+    reports.sort(([left], [right]) => left - right),
+    [
+      [at('any', 'second: '), 'no-explicit-any', 'any'],
+      [at('unused?'), 'no-unused-vars', 'unused'],
+      [at('var label'), 'no-var', 'var'],
+      [at('useState(second)'), 'rules-of-hooks', 'useState(second)'],
+    ],
+  );
+
+  const fixed = await run(['--fix', '--format=json', '--config', config, file]);
+  assert.equal(fixed.code, 1, fixed.stderr || fixed.stdout);
+  assert.equal(await readFile(file, 'utf8'), source.replace('var label', 'const label'));
+  await rm(directory, { recursive: true, force: true });
+});

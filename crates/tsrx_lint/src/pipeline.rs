@@ -12,11 +12,12 @@ use oxc_adapter::{
     LintResult, OXC_REVISION, SourceKind, TypeBatchFile, TypeBatchOverlay,
 };
 use tsrx_syntax::{
-    MappedProjection, Overlay, SCRIPT_END_TAG_IN_BODY_CODE, TypeProjection, copied_renders_type,
-    project_for_lint, project_for_types, scan_for_parser, script_end_tags_in_body,
+    MappedProjection, SCRIPT_END_TAG_IN_BODY_CODE, TypeProjection, project_for_lint,
+    project_for_types, scan_for_parser, script_end_tags_in_body,
 };
 
 use crate::{
+    component_comments::ComponentComments,
     error::{LintError, UnparsedFile},
     fixes::{AppliedFixes, apply_safe_fixes},
     imports::{ImportedProjection, Importer, imported_projections},
@@ -25,7 +26,7 @@ use crate::{
         parse_failure_output, projection_failure_output,
     },
     session::LintSession,
-    translate::{translate_diagnostics, translate_type_diagnostics},
+    translate::{TranslatedDiagnostics, translate_diagnostics, translate_type_diagnostics},
 };
 
 pub(crate) struct PreparedSource {
@@ -36,8 +37,6 @@ pub(crate) struct PreparedSource {
     /// `@tsrx/core`'s recoverable reports that only the authored source can show, already in
     /// authored bytes: a `</script` a `<script>` body keeps as text.
     authored_diagnostics: Vec<EngineDiagnostic>,
-    /// Kept where a word in it may be a `renders` type, which only a parse can tell.
-    renders: Option<Overlay>,
     timings: TimingOutput,
 }
 
@@ -52,6 +51,11 @@ pub(crate) struct PendingBatchFile {
 impl PreparedSource {
     fn parse_source<'a>(&'a self, original: &'a str) -> &'a str {
         self.projection.as_ref().map_or(original, MappedProjection::source)
+    }
+
+    /// Whether [`ComponentComments`] and not the type lane goes by the comments of the file.
+    pub(crate) fn has_components(&self) -> bool {
+        self.projection.as_ref().is_some_and(MappedProjection::has_components)
     }
 
     fn projection_bytes(&self) -> usize {
@@ -121,7 +125,10 @@ pub(crate) fn run_type_lint(
             authored_path: path,
             virtual_path: &virtual_path,
             projected_source,
-            disable_directives: syntax.disable_directives.as_ref(),
+            disable_directives: syntax
+                .disable_directives
+                .as_ref()
+                .filter(|_| !prepared.has_components()),
         }],
         &type_overlays(&imported),
         session.fix,
@@ -169,13 +176,6 @@ pub(crate) fn run_syntax_lint(
         }),
     };
     let syntax = session.engine.lint(&request);
-    if let Some(overlay) = &prepared.renders
-        && matches!(syntax, Ok(_) | Err(EngineLintError::Parse { .. }))
-        && let Some(error) =
-            copied_renders_type(source, overlay, syntax.is_ok(), oxc_adapter::parses_projection)
-    {
-        return Err(error.into());
-    }
     let syntax = match syntax {
         Ok(syntax) => syntax,
         // The projection is still in hand here, which is the only place the parser's spans can
@@ -209,6 +209,27 @@ fn unparsed(
     }))
 }
 
+/// The reports of both lanes, on the authored source.
+pub(crate) fn translate_lanes(
+    session: &LintSession,
+    path: &Path,
+    source: &str,
+    prepared: &PreparedSource,
+    syntax: Vec<EngineDiagnostic>,
+    types: Vec<EngineDiagnostic>,
+) -> TranslatedDiagnostics {
+    let mut translated = translate_diagnostics(syntax, prepared.projection.as_ref());
+    let mut types = translate_type_diagnostics(types, prepared.type_projection.as_ref());
+    if let Some(comments) = ComponentComments::new(session, path, source, prepared) {
+        comments.retain_syntax(&mut translated.diagnostics);
+        comments.retain_types(&mut types.diagnostics);
+    }
+    translated.diagnostics.append(&mut types.diagnostics);
+    translated.suppressed = translated.suppressed.saturating_add(types.suppressed);
+    translated.rejected_fixes = translated.rejected_fixes.saturating_add(types.rejected_fixes);
+    translated
+}
+
 #[expect(
     clippy::too_many_arguments,
     reason = "the run's inputs and timings are threaded in explicitly; a parameter struct would relocate these fields, not remove them"
@@ -228,14 +249,10 @@ pub(crate) fn finish_lint(
     prepared.timings.semantic_ns = syntax.timings.semantic_ns;
     prepared.timings.lint_ns = syntax.timings.lint_ns;
     prepared.timings.type_aware_ns = type_aware_ns;
-    let mut translated = translate_diagnostics(syntax.diagnostics, prepared.projection.as_ref());
-    translated.diagnostics.splice(0..0, std::mem::take(&mut prepared.authored_diagnostics));
-    let mut type_translated =
-        translate_type_diagnostics(type_diagnostics, prepared.type_projection.as_ref());
-    translated.diagnostics.append(&mut type_translated.diagnostics);
-    translated.suppressed = translated.suppressed.saturating_add(type_translated.suppressed);
-    translated.rejected_fixes =
-        translated.rejected_fixes.saturating_add(type_translated.rejected_fixes);
+    let authored_diagnostics = std::mem::take(&mut prepared.authored_diagnostics);
+    let mut translated =
+        translate_lanes(session, path, source, &prepared, syntax.diagnostics, type_diagnostics);
+    translated.diagnostics.splice(0..0, authored_diagnostics);
     let fixes = if session.fix && allow_writes {
         apply_safe_fixes(
             session,
@@ -300,12 +317,11 @@ fn prepare_source(
             source_kind: SourceKind::from_path(path)?,
             is_tsrx,
             authored_diagnostics: Vec::new(),
-            renders: None,
             timings,
         });
     }
     let started = Instant::now();
-    let overlay = scan_for_parser(source)?;
+    let overlay = tsrx_components::settle_components(source, scan_for_parser(source)?)?;
     timings.scan_ns = elapsed_ns(started);
     let started = Instant::now();
     let projection = project_for_lint(source, &overlay)?;
@@ -333,7 +349,6 @@ fn prepare_source(
         source_kind: SourceKind::TypeScriptReact,
         is_tsrx,
         authored_diagnostics,
-        renders: (!overlay.components().is_empty()).then_some(overlay),
         timings,
     })
 }
