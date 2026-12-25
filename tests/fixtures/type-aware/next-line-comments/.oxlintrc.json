@@ -1,0 +1,6 @@
+{
+  "plugins": ["typescript"],
+  "rules": {
+    "typescript/await-thenable": "error"
+  }
+}
