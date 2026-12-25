@@ -26,3 +26,26 @@ export async function code(ok: boolean) {
   // eslint-disable-next-line typescript/await-thenable
   return [first, second, @try { <b title={await 0} /> } @catch { <b title={await 0} /> }];
 }
+
+export function Body(props: { title: string; items: string[] }) @{
+  const { title } = props;
+  <ul {title}>
+    {/* eslint-disable-next-line typescript/await-thenable */}
+    @for (const item of props.items; index at; key item) { <li {at} onClick={async () => await 0} /> }
+    @for (const item of props.items; index at; key item) { <li {at} onClick={async () => await 1} /> }
+    // oxlint-disable-next-line
+    @if (title) { <li onClick={async () => await 0} /> }
+    @if (title) { <li onClick={async () => await 1} /> }
+  </ul>
+}
+
+export async function afterBody() {
+  return <ul>
+    {/* eslint-disable-next-line typescript/await-thenable */}
+    @if (await 0) { <b /> }
+    @if (await 1) { <b /> }
+    // oxlint-disable-next-line
+    @try { <b title={await 0} /> } @catch { <i /> }
+    @try { <b title={await 1} /> } @catch { <i /> }
+  </ul>;
+}
