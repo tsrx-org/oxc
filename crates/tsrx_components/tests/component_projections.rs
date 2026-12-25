@@ -83,6 +83,36 @@ fn a_render_type_refers_to_the_types_of_components() {
 }
 
 #[test]
+fn a_type_parameter_is_no_component_where_it_is_in_scope() {
+    // Whether each `renders` names a type parameter, in source order.
+    for (source, in_scope) in [
+        // `infer` declares one for the first branch only.
+        ("type A = B extends C<infer U> ? renders U : renders U;", &[true, false][..]),
+        ("type A = B extends [infer U, renders U] ? 1 : 2;", &[false]),
+        ("type A = B extends C<infer U> ? D extends U ? renders U : renders U : 1;", &[true, true]),
+        // One in another condition's `extends` belongs to that condition.
+        (
+            "type A = B extends (C extends D<infer U> ? renders U : 1) ? renders U : 1;",
+            &[true, false],
+        ),
+        (
+            "type A = B extends (C extends D ? E<infer U> : F<infer V>) ? renders (U | V) : 1;",
+            &[true],
+        ),
+        ("type A = B extends C<infer U extends D> ? { a: renders? U } : 1;", &[true]),
+        // The key of a mapped type.
+        ("type A = { [K in B as renders K]: renders K } | renders K;", &[true, true, false]),
+    ] {
+        let projected = linted(source);
+        let operands = projected.split("_t0_Named<").skip(1).map(|operand| {
+            let operand = operand.split('>').next().unwrap();
+            !operand.contains("typeof ")
+        });
+        assert_eq!(operands.collect::<Vec<_>>(), in_scope, "{projected}");
+    }
+}
+
+#[test]
 fn the_parse_says_whether_a_renders_is_a_name_or_a_type() {
     for source in [
         "x = a < renders(b) || c > (d);",

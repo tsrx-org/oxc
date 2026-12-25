@@ -24,3 +24,7 @@ export component List<T>(items: T[], render: (item: T) => string) {
 }
 
 export type HeaderSlot = renders Header;
+
+export type ItemSlot<T> = T extends Array<infer Item> ? renders Item : never;
+
+export type SlotsOf<T> = { [Key in keyof T]: renders Key };

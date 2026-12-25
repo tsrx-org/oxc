@@ -10,6 +10,7 @@ use super::{
     builder::{ProjectionPurpose, build_projection_with_purpose},
     components::{COMPONENT, NAMED, REST, function_rewrites, render_type},
     mapping::TypeProjection,
+    marker::is_marker_nonce,
     parser_overlay,
 };
 
@@ -169,8 +170,10 @@ pub fn readable_types(message: &str) -> Cow<'_, str> {
 
 /// The authored form of the added type at the start of `text`, and the length of what it replaces.
 fn readable_type(text: &str) -> Option<(usize, String)> {
-    let name = text.strip_prefix("_t")?.trim_start_matches(|digit: char| digit.is_ascii_digit());
-    let name = name.strip_prefix('_')?;
+    let (nonce, name) = text.strip_prefix("_t")?.split_once('_')?;
+    if !is_marker_nonce(nonce) {
+        return None;
+    }
     if let Some(after) = name.strip_prefix(REST).filter(|after| after.starts_with('<')) {
         return Some((text.len() - after.len(), "Omit".to_owned()));
     }
@@ -194,11 +197,12 @@ mod tests {
                 "Type 'null' is not assignable to type 'renders Header'.",
             ),
             (
-                "'_t12_RendersMany<\"(A | 'svg')\">' '_t0_RendersMaybe<\"T.B\">'",
+                "'_t3ff_RendersMany<\"(A | 'svg')\">' '_ta_RendersMaybe<\"T.B\">'",
                 "'renders* (A | 'svg')' 'renders? T.B'",
             ),
             ("on type '_t0_RestProps<P, \"a\">'", "on type 'Omit<P, \"a\">'"),
             ("_t0_ _tx _t1_Renders _t0_Renders<\"A...", "_t0_ _tx _t1_Renders _t0_Renders<\"A..."),
+            ("_t_Renders<\"A\"> _tax_Renders<\"A\">", "_t_Renders<\"A\"> _tax_Renders<\"A\">"),
         ] {
             assert_eq!(readable_types(message), readable);
         }

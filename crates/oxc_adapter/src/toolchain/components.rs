@@ -9,8 +9,8 @@ use std::{collections::BTreeMap, ops::Range};
 use oxc_allocator::Allocator;
 use oxc_ast::AstKind;
 use oxc_ast::ast::{
-    BindingPattern, FormalParameter, Function, TSConditionalType, TSInferType, TSType,
-    TSTypeAnnotation, TSTypeName, TSTypeOperator, TSTypeOperatorOperator, TSTypeParameter,
+    BindingPattern, FormalParameter, Function, TSConditionalType, TSInferType, TSMappedType,
+    TSType, TSTypeAnnotation, TSTypeName, TSTypeOperator, TSTypeOperatorOperator, TSTypeParameter,
 };
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{Parser, ParserReturn};
@@ -159,7 +159,26 @@ impl TreeReader<'_> {
     }
 }
 
-/// The type parameters that `node` declares.
+/// The names that `infer` declares in the `extends` of one condition.
+struct InferredNames<'s> {
+    names: &'s mut Vec<String>,
+}
+
+impl<'a> Visit<'a> for InferredNames<'_> {
+    fn visit_ts_infer_type(&mut self, infer: &TSInferType<'a>) {
+        self.names.push(infer.type_parameter.name.name.to_string());
+        walk::walk_ts_infer_type(self, infer);
+    }
+
+    fn visit_ts_conditional_type(&mut self, conditional: &TSConditionalType<'a>) {
+        // A name in the `extends` of another condition belongs to that one.
+        self.visit_ts_type(&conditional.check_type);
+        self.visit_ts_type(&conditional.true_type);
+        self.visit_ts_type(&conditional.false_type);
+    }
+}
+
+/// The type parameters that `node` declares for everything in it.
 fn type_parameters_of<'a, 'n>(node: &'n AstKind<'a>) -> &'n [TSTypeParameter<'a>] {
     let declaration = match node {
         AstKind::Function(node) => &node.type_parameters,
@@ -205,7 +224,19 @@ impl<'a> Visit<'a> for TreeReader<'_> {
 
     fn visit_ts_conditional_type(&mut self, conditional: &TSConditionalType<'a>) {
         self.mark_condition(&conditional.extends_type);
-        walk::walk_ts_conditional_type(self, conditional);
+        self.visit_ts_type(&conditional.check_type);
+        self.visit_ts_type(&conditional.extends_type);
+        let outer = self.scope.len();
+        InferredNames { names: &mut self.scope }.visit_ts_type(&conditional.extends_type);
+        self.visit_ts_type(&conditional.true_type);
+        self.scope.truncate(outer);
+        self.visit_ts_type(&conditional.false_type);
+    }
+
+    fn visit_ts_mapped_type(&mut self, mapped: &TSMappedType<'a>) {
+        self.scope.push(mapped.key.name.to_string());
+        walk::walk_ts_mapped_type(self, mapped);
+        self.scope.pop();
     }
 
     fn visit_ts_infer_type(&mut self, infer: &TSInferType<'a>) {

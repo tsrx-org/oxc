@@ -54,8 +54,17 @@ pub(super) fn structural_fingerprint(overlay: &Overlay) -> u128 {
     (u128::from(first) << 64) | u128::from(second)
 }
 
+/// The last nonce of a prefix, which is written as a hexadecimal number.
+const LAST_NONCE: u16 = 1024;
+
+/// Whether `nonce` can stand between the `_t` and the `_` of a [`collision_free_prefix`].
+pub(super) fn is_marker_nonce(nonce: &str) -> bool {
+    u16::from_str_radix(nonce, 16)
+        .is_ok_and(|number| number <= LAST_NONCE && format!("{number:x}") == nonce)
+}
+
 pub(super) fn collision_free_prefix(source: &str) -> Result<String, ProjectionError> {
-    for nonce in 0..=1024_u16 {
+    for nonce in 0..=LAST_NONCE {
         let prefix = format!("_t{nonce:x}_");
         if !source.contains(&prefix) {
             return Ok(prefix);
