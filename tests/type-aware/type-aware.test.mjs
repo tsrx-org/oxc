@@ -250,6 +250,23 @@ test("type projection preserves loop and branch scopes without synthetic type er
   assert.deepEqual(compilerDiagnostics, [], result.stdout);
 });
 
+// The projections write code between a comment and the control or element on the next line.
+test("next-line comments cover type-aware reports in markup", async () => {
+  const nextLineCommentsRoot = join(root, "tests/fixtures/type-aware/next-line-comments");
+  const source = await readFile(join(nextLineCommentsRoot, "View.tsrx"), "utf8");
+  const result = await run(nextLineCommentsRoot, ["--format=json", "--type-aware", "View.tsrx"]);
+
+  assert.equal(result.code, 1, result.stderr || result.stdout);
+  const reported = parseJson(result).diagnostics.map(({ rule, labels }) => {
+    const line = source.slice(0, labels.at(-1).span.offset).split("\n").length;
+    return `${line} ${rule}`;
+  });
+  const uncovered = source
+    .split("\n")
+    .flatMap((line, index) => (/await 1\b(?!`)/.test(line) ? [`${index + 1} await-thenable`] : []));
+  assert.deepEqual(reported.sort(), uncovered.sort(), result.stdout);
+});
+
 test("cross-file component inference remains usable from ordinary TSX", async () => {
   const result = await run(componentRoot, [
     "--format=json",

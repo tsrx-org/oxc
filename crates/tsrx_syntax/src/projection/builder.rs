@@ -243,7 +243,9 @@ impl<'a> Builder<'a> {
             }
             self.copy_plain(ByteSpan::new(body, comment.end), fixable)?;
             if self.source.as_bytes().get(comment.start as usize + 1) == Some(&b'/') {
-                self.output.push('\n');
+                // A `\r` ends a `//` comment too, but not a line as OXC counts them, so the next
+                // line stays the one a disable comment is about.
+                self.output.push(if self.record_segments { '\r' } else { '\n' });
             }
             self.output.push('}');
             self.text_comment += 1;
@@ -319,20 +321,30 @@ impl<'a> Builder<'a> {
         Ok(())
     }
 
+    /// What a scaffold object has after its `{`.
+    ///
+    /// The object always prints expanded (its method has a body). Writing the line break here means
+    /// the formatted projection holds no more pre-expanded objects than the projection did, which
+    /// is what `tsrx_format` reads to decide whether the output needs a second pass
+    /// (`objectWrap: "preserve"` drift). The linted lanes leave it out: OXC and TypeScript read a
+    /// disable comment in the projection, where it would end the line the comment is about.
+    const fn scaffold_line_break(&self) -> &'static str {
+        if self.record_segments { "" } else { "\n" }
+    }
+
     fn wrapper_start(&mut self, node_index: u32) -> Result<(), ProjectionError> {
         let node = self.overlay.nodes[node_index as usize];
         self.copy_to(node.span.start as usize)?;
         if node.context == ControlContext::JsxChild {
             self.output.push('{');
         }
-        // The scaffold object always prints expanded (its method has a body). Writing the line
-        // break after `{` here means the formatted projection holds no more pre-expanded objects
-        // than the projection did, which is what `tsrx_format` reads to decide whether the
-        // output needs a second pass (`objectWrap: "preserve"` drift).
         write!(
             self.output,
-            "{}W{node_index}_({{\nasync *{}M{node_index}_(){{/*{}N{node_index}S__*/",
-            self.prefix, self.prefix, self.prefix
+            "{}W{node_index}_({{{}async *{}M{node_index}_(){{/*{}N{node_index}S__*/",
+            self.prefix,
+            self.scaffold_line_break(),
+            self.prefix,
+            self.prefix
         )
         .expect("writing to a String cannot fail");
         Ok(())
@@ -435,8 +447,13 @@ impl<'a> Builder<'a> {
                 }
                 write!(
                     self.output,
-                    "/*{}{token_index}*/{}T{}_({{\nasync *{}B{}_()",
-                    self.prefix, self.prefix, token.owner, self.prefix, token.owner
+                    "/*{}{token_index}*/{}T{}_({{{}async *{}B{}_()",
+                    self.prefix,
+                    self.prefix,
+                    token.owner,
+                    self.scaffold_line_break(),
+                    self.prefix,
+                    token.owner
                 )
                 .expect("writing to a String cannot fail");
                 self.cursor = start + spelling.len();
@@ -569,6 +586,19 @@ impl<'a> Builder<'a> {
         Err(ProjectionError::StructuralMismatch)
     }
 
+    /// Keeps the line break in what a linted lane leaves out between two parts of a loop's header,
+    /// so a disable comment doesn't cover a part that is on another line.
+    fn header_line_break(&mut self, start: u32, end: u32) -> Result<(), ProjectionError> {
+        let between = self
+            .source
+            .get(start as usize..end as usize)
+            .ok_or(ProjectionError::SourceChanged { offset: start })?;
+        if self.record_segments && between.contains('\n') {
+            self.output.push('\n');
+        }
+        Ok(())
+    }
+
     fn header(&mut self, clause_index: u32, ordinal: u32) -> Result<(), ProjectionError> {
         let clause = self.overlay.clauses[clause_index as usize];
         if self.type_semantic {
@@ -581,12 +611,16 @@ impl<'a> Builder<'a> {
         self.copy_to(clause.header.start as usize)?;
         self.output.push('(');
         self.copy_original(header.left)?;
+        self.header_line_break(header.left.end, header.right.start)?;
         write!(self.output, " of {}H{ordinal}_(/*{}R{ordinal}S__*/", self.prefix, self.prefix)
             .expect("writing to a String cannot fail");
         self.copy_original(header.right)?;
+        let mut end = header.right.end;
         write!(self.output, "/*{}R{ordinal}E__*/", self.prefix)
             .expect("writing to a String cannot fail");
         if !header.index.is_empty() {
+            self.header_line_break(end, header.index.start)?;
+            end = header.index.end;
             write!(self.output, ",{}IH{ordinal}_(/*{}I{ordinal}S__*/", self.prefix, self.prefix)
                 .expect("writing to a String cannot fail");
             self.copy_original(header.index)?;
@@ -594,12 +628,15 @@ impl<'a> Builder<'a> {
                 .expect("writing to a String cannot fail");
         }
         if !header.key.is_empty() {
+            self.header_line_break(end, header.key.start)?;
+            end = header.key.end;
             write!(self.output, ",{}KH{ordinal}_(/*{}K{ordinal}S__*/", self.prefix, self.prefix)
                 .expect("writing to a String cannot fail");
             self.copy_original(header.key)?;
             write!(self.output, "/*{}K{ordinal}E__*/)", self.prefix)
                 .expect("writing to a String cannot fail");
         }
+        self.header_line_break(end, clause.header.end)?;
         write!(self.output, ",{}HE{ordinal}_))", self.prefix)
             .expect("writing to a String cannot fail");
         self.cursor = clause.header.end as usize;
@@ -637,8 +674,10 @@ impl<'a> Builder<'a> {
             self.output.push_str("const ");
         }
         self.copy_original(header.left)?;
+        self.header_line_break(header.left.end, header.right.start)?;
         self.output.push_str(" of ");
         self.copy_original(header.right)?;
+        self.header_line_break(header.right.end, clause.header.end)?;
         self.output.push(')');
         self.cursor = clause.header.end as usize;
         Ok(())
