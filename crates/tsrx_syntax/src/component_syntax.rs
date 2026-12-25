@@ -5,7 +5,7 @@
 //! type in their place, one [`ComponentEdit`] at a time, and the parser turns the parsed nodes back
 //! into the authored ones. A file without either word leaves every table here empty.
 
-use crate::model::ByteSpan;
+use crate::{model::ByteSpan, trivia::next_token};
 
 /// The operator of a render type: `renders`, `renders?`, or `renders*`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -37,6 +37,11 @@ pub struct ComponentDeclaration {
     /// The authored `component`, where the declaration starts.
     pub keyword: u32,
     pub name: ByteSpan,
+    /// The parameters with their parentheses, once a parse has settled the source.
+    pub parameters: ByteSpan,
+    /// The body with its braces, once a parse has settled the source. For `@{ … }`, it starts at
+    /// the `{`.
+    pub body: ByteSpan,
 }
 
 /// How one parameter of a component binds its prop.
@@ -50,6 +55,18 @@ pub enum ComponentParameterKind {
     Rest,
 }
 
+/// Where a function's parameter has another layout than a component's.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ParameterLayout {
+    /// Both have the same layout.
+    #[default]
+    Same,
+    /// The only parameter, with an object type that a function's parentheses would hug.
+    LoneObjectType,
+    /// A pattern in another pattern, which goes on lines of its own except in a function.
+    NestedPattern,
+}
+
 /// One parameter of a component.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ComponentParameter {
@@ -58,11 +75,22 @@ pub struct ComponentParameter {
     pub kind: ComponentParameterKind,
     /// The authored prop name, an identifier or a string; the `...` of a rest parameter.
     pub name: ByteSpan,
-    /// Where the binding starts.
+    /// Where the binding starts, with the `...` of a rest parameter.
     pub local: u32,
     /// The end of the `?` after the binding. TSX rejects one with a default or before a required
     /// parameter, and a prop can have both, so the projections leave it out.
     pub optional_end: Option<u32>,
+    pub binding: ParameterBinding,
+}
+
+/// What a parse says about a parameter. The scan leaves it empty.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct ParameterBinding {
+    /// Where the identifier or pattern ends.
+    pub end: u32,
+    /// The type with its `:`.
+    pub annotation: ByteSpan,
+    pub layout: ParameterLayout,
 }
 
 /// What the scan reads a `renders` as.
@@ -100,6 +128,9 @@ pub struct RendersOperator {
     /// The end of the token after the operand, or of the operand's first one where the scan can't
     /// tell. A parse error up to here can come from reading the word the wrong way.
     pub doubtful_end: u32,
+    /// Whether it is, alone or in a union, what a condition's or an `infer`'s `extends` takes,
+    /// where a `?` without parentheses is the condition's. The scan leaves it unset.
+    pub in_condition: bool,
 }
 
 /// What every projection writes in place of an authored span.
@@ -265,8 +296,14 @@ pub struct ComponentSyntax {
     pub renders: Vec<RendersOperator>,
     /// In source order, without overlaps.
     pub edits: Vec<ComponentEdit>,
+    /// Where a `renders` operand names a type parameter, in source order, once a parse has settled
+    /// the source.
+    pub type_parameters: Vec<u32>,
     /// In the order the scan found them; [`Self::errors_in_reading_order`] sorts them.
     pub errors: Vec<ComponentError>,
+    /// Whether a parse agrees with every reading and found no error, which the projections for the
+    /// linter and the formatter rely on.
+    pub settled: bool,
 }
 
 /// The table lengths a speculative scan goes back to.
@@ -333,6 +370,130 @@ impl ComponentSyntax {
         }
         errors
     }
+
+    fn outline<'a>(&self, source: &'a str) -> Outline<'a> {
+        let text =
+            |span: ByteSpan| source.get(span.start as usize..span.end as usize).unwrap_or_default();
+        Outline {
+            declarations: self.declarations.iter().map(|component| text(component.name)).collect(),
+            parameters: self
+                .parameters
+                .iter()
+                .map(|parameter| {
+                    let name = authored_name(text(parameter.name));
+                    (parameter.component, parameter.kind, name, parameter.optional_end.is_some())
+                })
+                .collect(),
+            renders: self
+                .renders
+                .iter()
+                .filter(|renders| renders.reading.is_operator())
+                .map(|renders| {
+                    let operand = text(renders.operand);
+                    let names = operand_names(operand);
+                    let names =
+                        names.into_iter().map(|(start, end)| authored_name(&operand[start..end]));
+                    (renders.sign, renders.reading == RendersReading::Clause, names.collect())
+                })
+                .collect(),
+        }
+    }
+
+    /// The errors of a source that parses. `parameters` says which of [`Self::parameters`] the tree
+    /// has.
+    ///
+    /// Errors about the others are left out, and so are those about a token after a parameter that
+    /// the parser read past. The scan lost track of the header there.
+    #[must_use]
+    pub fn errors_in_tree(&self, parameters: &[bool]) -> Vec<ComponentError> {
+        self.errors_in_reading_order(|error| {
+            error.parameter.is_none_or(|parameter| {
+                error.kind != ComponentErrorKind::UnexpectedToken
+                    && parameters.get(parameter as usize).copied().unwrap_or_default()
+            })
+        })
+    }
+
+    /// The errors core's parser reports before `at`, where the parse of a source stopped.
+    ///
+    /// Without a tree, nothing says whether a doubtful `renders` is an operator, so what follows
+    /// one isn't reported: it may be the argument of a call.
+    #[must_use]
+    pub fn errors_before(&self, at: u32) -> Vec<ComponentError> {
+        let doubtful = |error: &ComponentError| {
+            error.kind == ComponentErrorKind::RendersOperand
+                && self
+                    .renders
+                    .iter()
+                    .any(|renders| !renders.certain && renders.operand.start == error.span.start)
+        };
+        self.errors_in_reading_order(|error| error.read_to <= at && !doubtful(error))
+    }
+}
+
+/// Whether two settled sources declare the same components and have the same render types, in
+/// the same order.
+#[must_use]
+pub fn same_component_syntax(
+    (left, left_source): (&ComponentSyntax, &str),
+    (right, right_source): (&ComponentSyntax, &str),
+) -> bool {
+    left.outline(left_source) == right.outline(right_source)
+}
+
+/// What of a source's component syntax its formatting can't change.
+#[derive(Debug, PartialEq, Eq)]
+struct Outline<'a> {
+    declarations: Vec<&'a str>,
+    parameters: Vec<(u32, ComponentParameterKind, String, bool)>,
+    renders: Vec<(RendersSign, bool, Vec<String>)>,
+}
+
+/// Where each token of a valid `renders` operand is in its text.
+fn operand_tokens(text: &str) -> Vec<(usize, usize)> {
+    let mut tokens = Vec::new();
+    let mut at = next_token(text, 0);
+    while let Some(first) = text[at..].chars().next() {
+        let rest = &text[at..];
+        let length = match first {
+            '(' | ')' | '|' | '.' => 1,
+            '\'' | '"' => rest[1..].find(first).map_or(rest.len(), |end| end + 2),
+            _ => rest
+                .find(|next: char| {
+                    next.is_whitespace() || matches!(next, '(' | ')' | '|' | '.' | '/' | '\u{feff}')
+                })
+                .unwrap_or(rest.len())
+                .max(first.len_utf8()),
+        };
+        tokens.push((at, at + length));
+        at = next_token(text, at + length);
+    }
+    tokens
+}
+
+/// Where each name and string of a valid `renders` operand is in its text. Of a qualified name,
+/// only the first part counts.
+pub(crate) fn operand_names(text: &str) -> Vec<(usize, usize)> {
+    let mut names = operand_tokens(text);
+    let mut qualified = false;
+    names.retain(|&(start, end)| {
+        let token = &text[start..end];
+        let is_name = !matches!(token, "(" | ")" | "|" | ".") && !qualified;
+        qualified = token == ".";
+        is_name
+    });
+    names
+}
+
+/// A valid `renders` operand on one line, without comments, for a message.
+pub(crate) fn operand_label(text: &str) -> String {
+    operand_tokens(text)
+        .into_iter()
+        .map(|(start, end)| match &text[start..end] {
+            "|" => " | ".to_owned(),
+            token => token.replace('"', "'"),
+        })
+        .collect()
 }
 
 /// The value of an authored identifier or string literal.
@@ -392,7 +553,7 @@ fn unescape<'a>(escape: &'a str, value: &mut String) -> &'a str {
 
 #[cfg(test)]
 mod tests {
-    use super::authored_name;
+    use super::{authored_name, operand_label, operand_names};
 
     #[test]
     fn authored_names_decode_strings_and_identifiers() {
@@ -406,5 +567,26 @@ mod tests {
         ] {
             assert_eq!(authored_name(written), value, "{written}");
         }
+    }
+
+    #[test]
+    fn the_label_of_an_operand_is_on_one_line() {
+        for (operand, label) in
+            [("Header", "Header"), ("( A |// a\n B . C|\"svg\" )", "(A | B.C | 'svg')")]
+        {
+            assert_eq!(operand_label(operand), label);
+        }
+    }
+
+    #[test]
+    fn the_names_of_an_operand_leave_out_the_rest_of_a_qualified_one() {
+        let read = |text: &'static str| {
+            operand_names(text)
+                .into_iter()
+                .map(|(start, end)| &text[start..end])
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(read("Card"), ["Card"]);
+        assert_eq!(read("( // a\n | A.B.C | 'svg' /* b */ | D)"), ["A", "'svg'", "D"]);
     }
 }

@@ -10,6 +10,7 @@ use crate::{
 };
 
 use super::{
+    components::{Piece, Rewrite},
     format::{HeaderManifest, TryManifest, WrapperManifest},
     mapping::MappedProjection,
     marker::{collision_free_prefix, validate_overlay_source},
@@ -77,6 +78,8 @@ pub(super) struct BuiltProjection {
     pub(super) tries: Vec<TryManifest>,
     /// Projected span of each `return` the type lane wrote to end a function body.
     pub(super) body_returns: Vec<ByteSpan>,
+    /// The authored start of each rewrite, in the order they were written.
+    pub(super) written_rewrites: Vec<u32>,
 }
 
 struct Builder<'a> {
@@ -101,6 +104,9 @@ struct Builder<'a> {
     dynamic_ordinals: Vec<u32>,
     /// Projected span of each `return` written by [`Self::function_body_end`].
     body_returns: Vec<ByteSpan>,
+    /// What to write for component syntax, in source order.
+    rewrites: &'a [Rewrite],
+    written_rewrites: Vec<u32>,
 }
 
 impl<'a> Builder<'a> {
@@ -111,6 +117,7 @@ impl<'a> Builder<'a> {
         record_segments: bool,
         type_semantic: bool,
         gt_stand_in: char,
+        rewrites: &'a [Rewrite],
     ) -> Self {
         Self {
             source,
@@ -143,17 +150,19 @@ impl<'a> Builder<'a> {
             consumed: ByteSpan::default(),
             dynamic_ordinals: Vec::new(),
             body_returns: Vec::new(),
+            rewrites,
+            written_rewrites: Vec::new(),
         }
     }
 
-    fn finish(mut self) -> Result<MappedProjection, ProjectionError> {
+    fn finish(mut self) -> Result<(MappedProjection, Vec<u32>), ProjectionError> {
         self.copy_to(self.source.len())?;
         if self.text_comment != self.overlay.jsx_text_comments.len()
             || self.text_gt != self.overlay.jsx_text_gts.len()
         {
             return Err(ProjectionError::StructuralMismatch);
         }
-        Ok(MappedProjection {
+        let mapped = MappedProjection {
             projected: self.output,
             segments: self.segments,
             dynamic_prefix: None,
@@ -161,7 +170,9 @@ impl<'a> Builder<'a> {
             dynamic_offsets: Vec::new(),
             synthetic_generator_spans: Vec::new(),
             synthetic_callee_spans: Vec::new(),
-        })
+            component_headers: Vec::new(),
+        };
+        Ok((mapped, self.written_rewrites))
     }
 
     fn copy_to(&mut self, end: usize) -> Result<(), ProjectionError> {
@@ -209,7 +220,7 @@ impl<'a> Builder<'a> {
                 if gt < start || self.source.as_bytes().get(gt as usize) != Some(&b'>') {
                     return Err(ProjectionError::StructuralMismatch);
                 }
-                self.copy_plain(ByteSpan::new(start, gt), fixable)?;
+                self.copy_rewritten(ByteSpan::new(start, gt), fixable)?;
                 self.output.push(self.gt_stand_in);
                 self.text_gt += 1;
                 start = gt + 1;
@@ -221,7 +232,7 @@ impl<'a> Builder<'a> {
             if comment.start < start || comment.end > span.end {
                 return Err(ProjectionError::StructuralMismatch);
             }
-            self.copy_plain(ByteSpan::new(start, comment.start), fixable)?;
+            self.copy_rewritten(ByteSpan::new(start, comment.start), fixable)?;
             self.output.push('{');
             let mut body = comment.start;
             if !self.record_segments {
@@ -237,6 +248,40 @@ impl<'a> Builder<'a> {
             self.output.push('}');
             self.text_comment += 1;
             start = comment.end;
+        }
+        self.copy_rewritten(ByteSpan::new(start, span.end), fixable)
+    }
+
+    /// Copies an authored span with what stands for the component syntax in it.
+    fn copy_rewritten(&mut self, span: ByteSpan, fixable: bool) -> Result<(), ProjectionError> {
+        let mut start = span.start;
+        let first = self.rewrites.partition_point(|rewrite| rewrite.span.start < start);
+        for rewrite in &self.rewrites[first..] {
+            if rewrite.span.start >= span.end {
+                break;
+            }
+            // An outer rewrite has written this one's place already.
+            if rewrite.span.start < start {
+                continue;
+            }
+            if rewrite.span.end > span.end {
+                return Err(ProjectionError::StructuralMismatch);
+            }
+            self.copy_plain(ByteSpan::new(start, rewrite.span.start), fixable)?;
+            self.written_rewrites.push(rewrite.span.start);
+            for piece in &rewrite.pieces {
+                match piece {
+                    Piece::Text(text) => self.output.push_str(text),
+                    Piece::Helper(name) => {
+                        self.output.push_str(self.prefix);
+                        self.output.push_str(name);
+                    }
+                    Piece::Copy(authored) => self.copy_plain(*authored, fixable)?,
+                    Piece::Keep(authored) => self.copy_plain(*authored, false)?,
+                    Piece::Type(authored) => self.copy_rewritten(*authored, fixable)?,
+                }
+            }
+            start = rewrite.span.end;
         }
         self.copy_plain(ByteSpan::new(start, span.end), fixable)
     }
@@ -360,6 +405,13 @@ impl<'a> Builder<'a> {
         };
         if self.source.as_bytes().get(start..start + spelling.len()) != Some(spelling) {
             return Err(ProjectionError::SourceChanged { offset: token.span.start });
+        }
+        if self
+            .rewrites
+            .binary_search_by_key(&token.span.start, |rewrite| rewrite.span.start)
+            .is_ok()
+        {
+            return self.copy_to(start + 1);
         }
         match token.kind {
             StructuralKind::FunctionBody if self.parser_code_block_index(token_index).is_some() => {
@@ -912,8 +964,10 @@ pub(super) fn build_projection(
     source: &str,
     overlay: &Overlay,
     record_segments: bool,
+    rewrites: &[Rewrite],
 ) -> Result<BuiltProjection, ProjectionError> {
-    build_projection_with_purpose(source, overlay, record_segments, ProjectionPurpose::Syntax)
+    let purpose = ProjectionPurpose::Syntax;
+    build_projection_with_purpose(source, overlay, record_segments, purpose, rewrites)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1056,6 +1110,7 @@ pub(super) fn build_projection_with_purpose(
     overlay: &Overlay,
     record_segments: bool,
     purpose: ProjectionPurpose,
+    rewrites: &[Rewrite],
 ) -> Result<BuiltProjection, ProjectionError> {
     validate_overlay_source(source, overlay)?;
     // A comment swallowed an element's closing tag. `@tsrx/core` rejects the source, and no
@@ -1111,6 +1166,7 @@ pub(super) fn build_projection_with_purpose(
         record_segments,
         purpose == ProjectionPurpose::Types,
         gt_stand_in,
+        rewrites,
     );
     // Only a tag with its own opening token is written, so the scaffolds are numbered densely.
     let mut dynamic_offsets = Vec::new();
@@ -1138,7 +1194,7 @@ pub(super) fn build_projection_with_purpose(
         pending.apply(&mut builder, action)?;
     }
     let body_returns = std::mem::take(&mut builder.body_returns);
-    let mut mapped = builder.finish()?;
+    let (mut mapped, written_rewrites) = builder.finish()?;
     mapped.synthetic_generator_spans = overlay
         .nodes
         .iter()
@@ -1150,7 +1206,16 @@ pub(super) fn build_projection_with_purpose(
         mapped.dynamic_count = to_u32(dynamic_offsets.len())?;
         mapped.dynamic_offsets = dynamic_offsets;
     }
-    Ok(BuiltProjection { mapped, prefix, gt_stand_in, wrappers, headers, tries, body_returns })
+    Ok(BuiltProjection {
+        mapped,
+        prefix,
+        gt_stand_in,
+        wrappers,
+        headers,
+        tries,
+        body_returns,
+        written_rewrites,
+    })
 }
 
 /// What a projection writes for each `>` in JSX text, which TSX rejects and `@tsrx/core` reads as

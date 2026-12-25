@@ -1,13 +1,13 @@
 //! Recovering the authored comment table from the projected one, consuming the projection's own
 //! marker comments on the way instead of leaking them to callers.
 
-use tsrx_syntax::{OverlayView, ProjectionSegment};
+use tsrx_syntax::{OverlayView, ProjectionSegment, map_endpoint};
 use tsrx_tape_schema::{CommentTable, ProjectedCommentKind, TapeSpan};
 
 use crate::TsrxParseError;
 
 use super::{
-    mapping::{map_affine_span, map_endpoint},
+    mapping::map_affine_span,
     marker::parse_marker,
     marker_validation::MarkerValidation,
     text::{packed_string, slice},

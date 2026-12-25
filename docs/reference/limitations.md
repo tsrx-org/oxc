@@ -38,15 +38,6 @@ TSRX, and neither is code a bundler can consume.
 
 - A dynamic tag whose name expression contains more dynamic JSX, meaning a
   dynamic tag inside a dynamic tag's name, is not supported.
-- **`component` declarations and `renders` types parse, but they can't be linted
-  or formatted yet.** `@tsrx/oxc/parser` and `@tsrx/oxc/tsrx-core-compat` return
-  them as nodes. `oxc-tsrx lint`, `oxc-tsrx fmt`, and the editor report
-  ``unsupported TSRX `component` declaration`` or
-  ``unsupported TSRX `renders` type`` with its position, and never change the
-  file. As with any file that can't be formatted, `fmt --write` then writes none
-  of the files in that run, so add such a file to `ignorePatterns`. In a
-  type-aware run, the import of a file that declares a `component` doesn't
-  resolve.
 
 ## Linting
 
@@ -56,7 +47,10 @@ TSRX, and neither is code a bundler can consume.
   one extra parse per file, which is announced every time.
   `settings.oxcTsrx.jsPluginsOnTsrx: false` turns the lane off.
   - `@if`, `@for`, `@switch`, and `@try` arrive as the ordinary statements they
-    project to.
+    project to, and a `component` as a function that takes one props object. The
+    types of its props come after their names there, so in a header over several
+    lines, a disable comment above a prop covers a plugin's report on the prop,
+    but not one on its type.
   - A report landing on projected-only text is counted and dropped, never placed
     at an invented location.
   - [Custom JavaScript plugins](/integrations/custom-js-plugins) has the details
@@ -84,6 +78,10 @@ TSRX, and neither is code a bundler can consume.
   itself or for an ordinary module in front of it. Such an import is typed
   `any`, so `--type-check` reports TS2307 on it and type-aware rules cannot see
   across it.
+- **`renders` types are only checked as elements.** A type-aware run resolves
+  the components a `renders` type names, but accepts an element of any component
+  for it. `tsrx-tsc` and the editor check which component it is. A component's
+  own `renders` clause isn't compared with what the component returns either.
 - **`vp lint` and your editor read different config files.** Vite+ owns lint
   configuration in the `lint` block of `vite.config.ts`, and the language server
   reads `.oxlintrc.json`, so a rule you want on both surfaces has to be declared

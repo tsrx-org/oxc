@@ -16,12 +16,11 @@ use crate::{
     imports::{Importer, imported_projections},
     pipeline::{
         PendingBatchFile, finish_lint, lint_loaded_file, lint_loaded_source, run_syntax_lint,
-        run_type_lint, type_lane_path, type_overlays,
+        run_type_lint, translate_lanes, type_lane_path, type_overlays,
     },
     report::{
         EditorFix, Output, aggregate_outputs, parse_failure_output, projection_failure_output,
     },
-    translate::{translate_diagnostics, translate_type_diagnostics},
 };
 
 /// One compiled configuration reused across every file in a lint command/editor batch.
@@ -206,7 +205,11 @@ impl LintSession {
                     .type_projection
                     .as_ref()
                     .map_or(file.source.as_str(), TypeProjection::source),
-                disable_directives: file.syntax.disable_directives.as_ref(),
+                disable_directives: file
+                    .syntax
+                    .disable_directives
+                    .as_ref()
+                    .filter(|_| !file.prepared.has_components()),
             })
             .collect::<Vec<_>>();
         // The `.tsrx` modules these files import but this run does not lint are made readable to
@@ -285,11 +288,8 @@ impl LintSession {
         }
         let (prepared, syntax) = run_syntax_lint(self, path, source)?;
         let (type_diagnostics, _, _) = run_type_lint(self, path, source, &prepared, &syntax)?;
-        let mut translated =
-            translate_diagnostics(syntax.diagnostics, prepared.projection.as_ref());
-        let mut type_translated =
-            translate_type_diagnostics(type_diagnostics, prepared.type_projection.as_ref());
-        translated.diagnostics.append(&mut type_translated.diagnostics);
+        let translated =
+            translate_lanes(self, path, source, &prepared, syntax.diagnostics, type_diagnostics);
         Ok(collect_editor_fixes(self, path, source, &prepared, &translated.diagnostics))
     }
 

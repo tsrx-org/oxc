@@ -1,5 +1,6 @@
 //! Lossless, allocation-light TSRX recognition and legal-TSX projection.
 
+mod component_readings;
 mod component_syntax;
 mod diagnostics;
 mod model;
@@ -10,11 +11,17 @@ mod projection;
 mod projection_view;
 mod scanner;
 mod script_end_tags;
+mod trivia;
 
+pub use component_readings::{
+    ComponentAttempt, ComponentReadings, ParsedComponents, ProjectedComponents, ReadingVerdict,
+    compare_readings,
+};
 pub use component_syntax::{
     ComponentDeclaration, ComponentEdit, ComponentEditKind, ComponentError, ComponentErrorKind,
     ComponentParameter, ComponentParameterKind, ComponentSyntax, OPTIONAL_PATTERN_MESSAGE,
-    RendersOperator, RendersReading, RendersSign, authored_name,
+    ParameterBinding, ParameterLayout, RendersOperator, RendersReading, RendersSign, authored_name,
+    same_component_syntax,
 };
 pub use diagnostics::ProjectionError;
 pub use model::{
@@ -29,12 +36,16 @@ pub use parser_projection::{
     MappedProjection as ParserProjection, SyntheticAnchor, project_for_parser,
 };
 pub use parser_recovery::{PARSER_RECOVERY_DIAGNOSTIC, ParserRecovery, recover_for_parser};
-pub use parser_scanner::{ComponentReadings, OpaqueSurrogateContext, ParserScanFailure};
+pub use parser_scanner::{OpaqueSurrogateContext, ParserScanFailure};
 pub use projection::{
-    FormatProjection, MappedProjection, TypeProjection, copied_renders_type, lift_formatted,
-    project, project_for_format, project_for_lint, project_for_types,
+    ComponentSites, FormatProjection, FormatProjectionOptions, FunctionSite, MappedProjection,
+    OperatorSite, ParameterSite, TypeProjection, lift_components, lift_formatted, project,
+    project_for_format, project_for_format_with_options, project_for_lint, project_for_types,
+    readable_types,
 };
-pub use projection_view::{ProjectionSegment, ProjectionView};
+pub use projection_view::{
+    ProjectionSegment, ProjectionView, map_endpoint, project_authored_start,
+};
 pub use script_end_tags::{
     SCRIPT_END_TAG_IN_BODY_CODE, ScriptEndTagInBody, script_end_tags_in_body,
 };

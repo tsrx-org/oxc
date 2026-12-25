@@ -1,0 +1,14 @@
+[package]
+name = "tsrx_components"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+oxc_adapter = { path = "../oxc_adapter", default-features = false, features = ["toolchain"] }
+tsrx_syntax = { path = "../tsrx_syntax" }
+
+[lints]
+workspace = true

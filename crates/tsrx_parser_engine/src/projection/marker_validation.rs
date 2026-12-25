@@ -3,14 +3,14 @@
 
 use tsrx_syntax::{
     ClauseRole, ControlContext, ControlKind, NONE_INDEX, OverlayView, ParserCodeBlockKind,
-    ProjectionSegment, StructuralKind,
+    ProjectionSegment, StructuralKind, project_authored_start,
 };
 use tsrx_tape_schema::CommentRecord;
 
 use crate::TsrxParseError;
 
 use super::{
-    mapping::{project_authored_end, project_authored_start},
+    mapping::project_authored_end,
     marker::{
         HeaderPart, MarkerBoundary, MarkerKind, expected_header_markers, header_marker_bit,
         parse_decimal, parse_marker,

@@ -1,14 +1,10 @@
-//! Holding what the scan took for `component` declarations and `renders` types against what OXC
-//! read there, and reporting their errors as `@tsrx/core` does.
-//!
-//! `component` and `renders` are also plain names, and the tokens around a `renders` don't always
-//! say which one it is. The scan writes its best reading into the projection. Where OXC read
-//! something else, or stopped at the word, the pipeline scans again with the other reading.
+//! Reporting the errors of `component` declarations and `renders` types as `@tsrx/core` does, at
+//! their authored places.
 
-use oxc_adapter::{ComponentContract, ComponentReport, parser::render_diagnostic_codeframes};
+use oxc_adapter::parser::render_diagnostic_codeframes;
 use tsrx_syntax::{
-    ComponentEdit, ComponentError, ComponentErrorKind, ComponentReadings, ComponentSyntax,
-    OPTIONAL_PATTERN_MESSAGE, ParserProjection, ProjectionSegment, RendersOperator, RendersReading,
+    ComponentEdit, ComponentError, ComponentSyntax, OPTIONAL_PATTERN_MESSAGE, ParserProjection,
+    ProjectionSegment,
 };
 use tsrx_tape_schema::{
     DiagnosticPhase, DiagnosticRecord, DiagnosticSeverity, DiagnosticTable, TapeSpan,
@@ -16,13 +12,9 @@ use tsrx_tape_schema::{
 
 use crate::{
     TsrxParseError,
-    projection::{map_affine_span, map_endpoint, project_authored_start},
+    projection::{map_affine_span, map_endpoint},
     results::append_diagnostics,
 };
-
-/// How many times one source is scanned again after OXC stopped at a `renders`. Each time settles
-/// one word, so only a file with more misleading words than this keeps an earlier error.
-pub(super) const REREAD_LIMIT: usize = 32;
 
 /// Whether a file of this name can hold `component` declarations and `renders` types. TypeScript
 /// and JavaScript files can't, as in `@tsrx/core`.
@@ -34,143 +26,6 @@ pub(super) fn allows_component_syntax(filename: &str) -> bool {
     };
     let stem = stem.strip_suffix(['c', 'm']).unwrap_or(stem);
     !stem.ends_with('.')
-}
-
-/// The projected offsets of the words the scan read as `component` or `renders` syntax.
-pub(super) struct ProjectedComponents {
-    names: Vec<u32>,
-    operators: Vec<u32>,
-    words: Vec<u32>,
-}
-
-impl ProjectedComponents {
-    pub(super) fn new(
-        components: &ComponentSyntax,
-        projection: &ParserProjection,
-    ) -> Result<Self, TsrxParseError> {
-        let segments = projection.view().segments;
-        let project = |offset| {
-            project_authored_start(segments, offset)
-                .ok_or(TsrxParseError::Unsupported("component word is outside the projection"))
-        };
-        let names = components
-            .declarations
-            .iter()
-            .map(|declaration| project(declaration.name.start))
-            .collect::<Result<Vec<_>, _>>()?;
-        let operators = components
-            .edits
-            .iter()
-            .zip(projection.component_edits())
-            .filter_map(|(edit, &start)| Some(start + edit.kind.operator_offset()?))
-            .collect::<Vec<_>>();
-        let words = components
-            .renders
-            .iter()
-            .filter(|renders| is_checked_name(renders))
-            .map(|renders| project(renders.word))
-            .collect::<Result<Vec<_>, _>>()?;
-        Ok(Self { names, operators, words })
-    }
-
-    pub(super) fn contract(&self) -> ComponentContract<'_> {
-        ComponentContract {
-            names: &self.names,
-            operators: &self.operators,
-            type_names: &self.words,
-        }
-    }
-}
-
-/// Whether the scan read this `renders` as a name that can't be a type's name.
-const fn is_checked_name(renders: &RendersOperator) -> bool {
-    matches!(renders.reading, RendersReading::Name)
-}
-
-/// What a parse says about the scan's readings.
-pub(super) enum Verdict {
-    Confirmed,
-    /// Readings to take the other way.
-    Misread(ComponentReadings),
-    /// OXC takes a word one way where it can be read the other way only.
-    Contradicted,
-}
-
-/// Compares the scan's readings with OXC's, and keeps OXC's word on each `renders` operand.
-pub(super) fn settle_readings(
-    components: &mut ComponentSyntax,
-    report: &ComponentReport,
-    readings: &ComponentReadings,
-    segments: &[ProjectionSegment],
-) -> Result<Verdict, TsrxParseError> {
-    let mut misread = ComponentReadings::default();
-    let mut contradicted = false;
-    for (declaration, declared) in components.declarations.iter().zip(&report.declared) {
-        if !declared {
-            misread.component_names.push(declaration.keyword);
-        }
-    }
-    let mut operands = report.operands.iter();
-    let mut type_names = report.type_names.iter();
-    for renders in &mut components.renders {
-        let wrong = if renders.reading.is_operator() {
-            match operands.next().copied().flatten() {
-                Some(operand) => {
-                    renders.valid = operand.valid;
-                    renders.operand.end = map_endpoint(segments, operand.end, false).ok_or(
-                        TsrxParseError::Unsupported("`renders` operand ends in generated text"),
-                    )?;
-                    false
-                }
-                None => renders.reading != RendersReading::Clause,
-            }
-        } else {
-            is_checked_name(renders) && type_names.next().copied().unwrap_or_default()
-        };
-        if wrong {
-            if readings.flipped_renders.binary_search(&renders.word).is_ok() {
-                contradicted = true;
-            } else {
-                misread.flipped_renders.push(renders.word);
-            }
-        }
-    }
-    Ok(if !misread.component_names.is_empty() || !misread.flipped_renders.is_empty() {
-        Verdict::Misread(misread)
-    } else if contradicted {
-        Verdict::Contradicted
-    } else {
-        Verdict::Confirmed
-    })
-}
-
-/// The `renders` whose reading can be why the parse stopped at the authored offset `at`.
-pub(super) fn doubtful_word(
-    components: &ComponentSyntax,
-    readings: &ComponentReadings,
-    at: u32,
-) -> Option<u32> {
-    components
-        .renders
-        .iter()
-        .rfind(|renders| {
-            renders.word <= at
-                && at < renders.doubtful_end
-                && renders.reading != RendersReading::Clause
-                && readings.flipped_renders.binary_search(&renders.word).is_err()
-        })
-        .map(|renders| renders.word)
-}
-
-pub(super) fn add_readings(readings: &mut ComponentReadings, more: ComponentReadings) {
-    for (words, more) in [
-        (&mut readings.component_names, more.component_names),
-        (&mut readings.flipped_renders, more.flipped_renders),
-    ] {
-        words.extend(more);
-        words.sort_unstable();
-        words.dedup();
-    }
 }
 
 /// Where the text written for `component` and `renders` came from. No segment covers it, so an
@@ -248,20 +103,6 @@ pub(super) fn first_error_offset(
         .map_or(u32::MAX, |span| span.start)
 }
 
-/// Drops the errors about parameters that the tree doesn't have, and those about a token after a
-/// parameter that OXC read past. The scan lost track of the header there.
-pub(super) fn errors_in_tree(
-    components: &ComponentSyntax,
-    parameters: &[bool],
-) -> Vec<ComponentError> {
-    components.errors_in_reading_order(|error| {
-        error.parameter.is_none_or(|parameter| {
-            error.kind != ComponentErrorKind::UnexpectedToken
-                && parameters.get(parameter as usize).copied().unwrap_or_default()
-        })
-    })
-}
-
 /// Adds the errors of a header or a `renders` type to the errors of a parse that kept its tree, in
 /// source order. Returns whether core's parser stops at the last one.
 pub(super) fn merge_errors(
@@ -313,9 +154,6 @@ pub(super) fn merge_errors(
 
 /// Adds what core's parser reports before `at`, where the parse stopped, to the errors of a parse
 /// without a tree. Core can stop at one of these first.
-///
-/// Without a tree, nothing says whether a doubtful `renders` is an operator, so what follows one
-/// isn't reported: it may be the argument of a call.
 pub(super) fn merge_failure(
     errors: &mut DiagnosticTable,
     components: &ComponentSyntax,
@@ -323,15 +161,7 @@ pub(super) fn merge_failure(
     filename: &str,
     source: &str,
 ) -> Result<(), TsrxParseError> {
-    let doubtful = |error: &ComponentError| {
-        error.kind == ComponentErrorKind::RendersOperand
-            && components
-                .renders
-                .iter()
-                .any(|renders| !renders.certain && renders.operand.start == error.span.start)
-    };
-    let reported =
-        components.errors_in_reading_order(|error| error.read_to <= at && !doubtful(error));
+    let reported = components.errors_before(at);
     if reported.is_empty() {
         return Ok(());
     }

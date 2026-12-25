@@ -13,7 +13,6 @@ mod stack;
 mod state;
 mod surrogates;
 
-pub use component::ComponentReadings;
 pub use state::ParserScanFailure;
 pub use surrogates::OpaqueSurrogateContext;
 

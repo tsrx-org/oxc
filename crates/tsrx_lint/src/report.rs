@@ -204,9 +204,13 @@ pub(crate) fn projection_failure_output(
     path: &Path,
     error: &ProjectionError,
 ) -> Output {
+    let length = match error {
+        ProjectionError::InvalidSyntax { span, .. } => span.end - span.start,
+        _ => 0,
+    };
     let labels = error
         .byte_offset()
-        .map(|offset| LabelOutput { span: SpanOutput { offset, length: 0 }, message: None })
+        .map(|offset| LabelOutput { span: SpanOutput { offset, length }, message: None })
         .into_iter()
         .collect();
     failure_shell(

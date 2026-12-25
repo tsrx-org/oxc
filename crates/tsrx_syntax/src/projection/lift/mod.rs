@@ -1,4 +1,5 @@
 mod case_expressions;
+mod components;
 mod embedded;
 mod guards;
 mod parser;
@@ -12,6 +13,7 @@ use crate::diagnostics::ProjectionError;
 
 use super::{format::FormatProjection, marker::structural_fingerprint};
 use case_expressions::lift_case_expressions;
+pub use components::{ComponentSites, FunctionSite, OperatorSite, ParameterSite, lift_components};
 use embedded::lift_embedded;
 use guards::lift_markup_guards;
 use parser::lift_parser_scaffolds;
@@ -52,13 +54,16 @@ impl ScaffoldSpan {
 ///
 /// # Errors
 ///
-/// Returns an error if Oxfmt changed or duplicated scaffolding, or if the lifted structure no
-/// longer matches the source overlay.
+/// Returns an error if Oxfmt changed or duplicated scaffolding, if [`lift_components`] had to run
+/// first and didn't, or if the lifted structure no longer matches the source overlay.
 pub fn lift_formatted(
     formatted: &str,
     original_source: &str,
     projection: &FormatProjection,
 ) -> Result<String, ProjectionError> {
+    if projection.component_marker().is_some_and(|marker| formatted.contains(marker)) {
+        return Err(ProjectionError::MarkerResidual);
+    }
     let lifted = lift_parser_scaffolds(formatted, projection)?;
     let lifted = lift_scaffolds(&lifted, projection)?;
     let lifted = if projection.dynamics.is_empty()

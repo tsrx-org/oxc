@@ -37,6 +37,7 @@ const controlSource = join(controlRoot, "View.tsrx");
 const componentRoot = join(root, "tests/fixtures/type-aware/component-project");
 const componentView = join(componentRoot, "View.tsrx");
 const componentApp = join(componentRoot, "App.tsx");
+const componentSyntaxRoot = join(root, "tests/fixtures/type-aware/component-syntax");
 const consistentReturnRoot = join(root, "tests/fixtures/type-aware/consistent-return");
 const consistentReturnSource = join(consistentReturnRoot, "View.tsrx");
 const unreachableEndRoot = join(root, "tests/fixtures/type-aware/unreachable-end");
@@ -268,6 +269,50 @@ test("cross-file component inference remains usable from ordinary TSX", async ()
   assert.equal(floating[0].filename, componentApp);
   assert.equal(output.oxcTsrx.typeAwareProcesses, 1);
   assert.equal(output.oxcTsrx.parseCount, 2);
+});
+
+// `component` declarations are functions of one props object to TypeScript, and a render type is an
+// element.
+test("component declarations are type-checked across files", async () => {
+  const files = ["Parts.tsrx", "View.tsrx", "App.tsx"];
+  const result = await run(componentSyntaxRoot, ["--format=json", "--type-check", ...files]);
+  assert.equal(result.code, 1, result.stderr || result.stdout);
+  const output = parseJson(result);
+  assert.doesNotMatch(result.stdout, /_t\d+_/);
+
+  const sources = await Promise.all(
+    files.map((file) => readFile(join(componentSyntaxRoot, file))),
+  );
+  const reports = files.map((file, index) =>
+    output.diagnostics
+      .filter(({ filename }) => basename(filename) === file)
+      .map(({ code, labels }) => {
+        const { offset, length } = labels.at(-1).span;
+        const line = sources[index].subarray(0, offset).toString().split("\n").length;
+        const text = sources[index].subarray(offset, offset + length).toString();
+        return `${line} ${code} ${text}`;
+      })
+      .sort((left, right) => Number.parseInt(left) - Number.parseInt(right) || (left < right ? -1 : 1)),
+  );
+  assert.deepEqual(reports, [
+    [],
+    [
+      "15 typescript(TS2304) Missing",
+      "15 typescript(no-explicit-any) any",
+      "16 typescript(no-floating-promises) load()",
+      "18 typescript(TS2322) title",
+      "19 typescript(TS2322) Header",
+      "20 typescript(TS2322) other",
+      "21 typescript(TS2322) header",
+      "22 typescript(TS2339) trim",
+      "22 typescript(no-unsafe-return) item.trim()",
+      "32 typescript(TS2578) // @ts-expect-error: not needed",
+    ],
+    ["6 typescript(TS2322) header"],
+  ]);
+  const messages = output.diagnostics.map(({ message }) => message).join("\n");
+  assert.match(messages, /Type 'string' is not assignable to type 'renders Header'\./);
+  assert.match(messages, /Type 'number' is not assignable to type 'renders Header'\./);
 });
 
 // Issue #224: the projection used to open every `@{` body with a placeholder return, so each

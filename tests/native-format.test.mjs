@@ -7,6 +7,8 @@ import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 
+import { COMPONENT_SYNTAX_CASES } from './parser-api/fixtures/component-syntax.mjs';
+
 const here = dirname(fileURLToPath(import.meta.url));
 const root = resolve(here, '..');
 // One multi-call native binary carries the linter, the formatter, and the
@@ -431,4 +433,71 @@ test('--paths-file carries a file list the command line could not', async () => 
   assert.match(result.stdout, /a\.tsrx/);
   assert.match(result.stdout, /b\.tsrx/);
   assert.match(result.stdout, /on 2 files/);
+});
+
+test('formats component declarations and renders types', async () => {
+  const source = `export component Card ( title:string, 'data-id' as id ?: string,size : number=1,  ...rest : CardProps ) renders? ( Header|Footer ) @{
+<Shell id={id} {...rest}>{title}</Shell>
+}
+export default component Page(children : renders* Card){ return <main>{children}</main> }
+type Icon=renders  "svg"
+const smaller = a<renders(b) || c>(d)
+`;
+  const expected = `export component Card(
+  title: string,
+  'data-id' as id?: string,
+  size: number = 1,
+  ...rest: CardProps
+) renders? (Header | Footer) @{
+  <Shell id={id} {...rest}>
+    {title}
+  </Shell>;
+}
+export default component Page(children: renders* Card) {
+  return <main>{children}</main>;
+}
+type Icon = renders 'svg';
+const smaller = a < renders(b) || c > d;
+`;
+  const directory = await mkdtemp(join(tmpdir(), 'oxc-tsrx-format-component-'));
+  const configPath = join(directory, '.oxfmtrc.json');
+  await writeFile(configPath, '{ "singleQuote": true, "printWidth": 80 }\n');
+  const args = [`--config=${configPath}`, '--stdin-filepath=Card.tsrx'];
+  const first = await runFormat(args, source);
+  assert.equal(first.stderr, '');
+  assert.equal(first.stdout, expected);
+  const again = await runFormat(args, first.stdout);
+  assert.equal(again.stdout, expected);
+});
+
+test('a batch with component declarations is written, and one with a mistake is left alone', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'oxc-tsrx-format-components-'));
+  const cases = COMPONENT_SYNTAX_CASES.filter(({ filename }) => filename === undefined);
+  const paths = { valid: [], invalid: [] };
+  await Promise.all(
+    cases.map(async ({ source, errors }, index) => {
+      const path = join(directory, `case-${index}.tsrx`);
+      paths[errors ? 'invalid' : 'valid'].push(path);
+      await writeFile(path, source);
+    }),
+  );
+  const configPath = join(directory, '.oxfmtrc.json');
+  await writeFile(configPath, '{}\n');
+  const format = (mode, files) => runFormat([`--config=${configPath}`, mode, ...files]);
+
+  assert.ok(paths.valid.length > 50, `${paths.valid.length} valid cases`);
+  const written = await format('--write', paths.valid);
+  assert.equal(written.code, 0, written.stderr || written.stdout);
+  const checked = await format('--check', paths.valid);
+  assert.equal(checked.code, 0, checked.stderr || checked.stdout);
+
+  const mistake = join(directory, 'mistake.tsrx');
+  await writeFile(mistake, 'component  card() {}\n');
+  const refused = await format('--write', [mistake]);
+  assert.notEqual(refused.code, 0);
+  assert.match(
+    refused.stderr + refused.stdout,
+    /mistake\.tsrx.*byte 11: A component's name starts with a capital letter, and 'card' doesn't\./s,
+  );
+  assert.equal(await readFile(mistake, 'utf8'), 'component  card() {}\n');
 });

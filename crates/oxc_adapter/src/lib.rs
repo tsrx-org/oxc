@@ -10,10 +10,10 @@ pub mod parser;
 #[cfg(feature = "editor")]
 pub mod editor;
 
-#[cfg(feature = "parser")]
+#[cfg(any(feature = "parser", feature = "toolchain"))]
 mod components;
 
-#[cfg(feature = "parser")]
+#[cfg(any(feature = "parser", feature = "toolchain"))]
 pub use components::{ComponentContract, ComponentReport, RendersOperand};
 
 #[cfg(any(feature = "parser", feature = "toolchain"))]
@@ -41,13 +41,16 @@ mod toolchain;
 
 #[cfg(feature = "toolchain")]
 pub use toolchain::{
-    ConfigError, EngineDiagnostic, EngineFix, EngineFormatResult, EngineSpan, EngineTimings,
-    FormatEngineTimings, FormatError, FormatOptionError, FormatOptions, FormatRequest, FramePart,
+    AuthoredDirectives, ComponentFunction, ComponentFunctionParameter, ComponentRejection,
+    ComponentTree, ConfigError, EngineDiagnostic, EngineFix, EngineFormatResult, EngineSpan,
+    EngineTimings, FormatEngineTimings, FormatError, FormatOptionError, FormatOptions,
+    FormatRequest, FormattedComponents, FormattedFunction, FormattedOperator, FramePart,
     JsPluginFreeLintConfig, LintEngine, LintEngineOptions, LintError, LintRequest, LintResult,
-    RuleFilter, RuleSeverity, SUPPORTED_TSGOLINT_VERSION, TsgolintError, TypeBatchDiagnostic,
-    TypeBatchFile, TypeBatchOverlay, TypeBatchResult, TypeLintError, TypeLintRequest,
-    TypeLintResult, count_expanded_objects, format, lint, lint_config_without_js_plugins,
-    module_specifiers, parses_projection, write_check_report_path,
+    ParameterShape, RuleFilter, RuleSeverity, SUPPORTED_TSGOLINT_VERSION, TsgolintError,
+    TypeBatchDiagnostic, TypeBatchFile, TypeBatchOverlay, TypeBatchResult, TypeLintError,
+    TypeLintRequest, TypeLintResult, count_expanded_objects, find_formatted_components, format,
+    lint, lint_config_without_js_plugins, module_specifiers, read_component_tree,
+    write_check_report_path,
 };
 
 pub const OXC_REVISION: &str = "5a6e37e5cf895143a5b34050c50109c46e2ae96a";

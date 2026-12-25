@@ -1,7 +1,15 @@
-use crate::{diagnostics::ProjectionError, model::Overlay};
+use crate::{
+    component_syntax::ComponentSyntax,
+    diagnostics::ProjectionError,
+    model::{ByteSpan, Overlay},
+    projection_view::ProjectionSegment,
+};
 
 use super::{
-    builder::build_projection, mapping::MappedProjection, marker::validate_overlay_source,
+    builder::build_projection,
+    components::function_rewrites,
+    mapping::{AUTHORED_KEYWORD, ComponentHeader, MappedProjection, PROJECTED_KEYWORD},
+    marker::validate_overlay_source,
     parser_overlay,
 };
 
@@ -42,5 +50,31 @@ pub fn project_for_lint(
     overlay: &Overlay,
 ) -> Result<MappedProjection, ProjectionError> {
     let overlay = parser_overlay(source, overlay)?;
-    Ok(build_projection(source, overlay.as_ref(), true)?.mapped)
+    let rewrites = function_rewrites(source, overlay.as_ref(), true);
+    let mut mapped = build_projection(source, overlay.as_ref(), true, &rewrites)?.mapped;
+    mapped.component_headers = component_headers(overlay.components(), &mapped.segments)?;
+    Ok(mapped)
+}
+
+/// Where the projection has the header of each component.
+fn component_headers(
+    components: &ComponentSyntax,
+    segments: &[ProjectionSegment],
+) -> Result<Vec<ComponentHeader>, ProjectionError> {
+    let mut segments = segments;
+    let headers = components.declarations.iter().map(|component| {
+        // The components keep their order, and a body comes after its component's name.
+        let name = component.keyword + AUTHORED_KEYWORD;
+        segments = &segments[segments.iter().position(|segment| segment.copies(name))?..];
+        let project = |point: u32| {
+            let segment = segments.iter().find(|segment| segment.copies(point))?;
+            Some(segment.projected.start + (point - segment.original_start))
+        };
+        Some(ComponentHeader {
+            start: project(name)? - PROJECTED_KEYWORD,
+            end: project(component.body.start)?,
+            authored: ByteSpan::new(component.keyword, component.body.start),
+        })
+    });
+    headers.collect::<Option<_>>().ok_or(ProjectionError::StructuralMismatch)
 }

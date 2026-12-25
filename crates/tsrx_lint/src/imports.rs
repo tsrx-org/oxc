@@ -24,6 +24,7 @@ use std::{
 
 use memchr::memmem;
 use oxc_adapter::{SourceKind, module_specifiers};
+use tsrx_components::settle_components;
 use tsrx_syntax::{TypeProjection, project_for_types, scan_for_parser};
 
 use crate::pipeline::{normalize_path, type_lane_path};
@@ -112,7 +113,11 @@ pub(crate) fn imported_projections_with(
         match module {
             Module::Tsrx(path) => {
                 let Some(source) = load(&path) else { continue };
-                let Ok(overlay) = scan_for_parser(&source) else { continue };
+                let Ok(overlay) = scan_for_parser(&source)
+                    .and_then(|overlay| settle_components(&source, overlay))
+                else {
+                    continue;
+                };
                 let Ok(projection) = project_for_types(&source, &overlay) else { continue };
                 let specifiers =
                     followed_specifiers(projection.source(), SourceKind::TypeScriptReact);
