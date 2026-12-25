@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 
 use crate::{
+    component_syntax::ComponentSyntax,
     diagnostics::{ProjectionError, to_u32},
     model::{
         ByteSpan, Clause, DynamicTag, EmbeddedToken, ImplicitClose, NONE, Overlay, ParserCodeBlock,
@@ -12,8 +13,16 @@ use crate::{
     },
 };
 
+use super::component::ComponentReadings;
 use super::stack::TinyStack;
 use super::surrogates::SurrogateProbes;
+
+/// Why a parser scan stopped, and what it had recorded about components until then.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ParserScanFailure {
+    pub error: ProjectionError,
+    pub components: Box<ComponentSyntax>,
+}
 
 pub(crate) struct Scanner<'a> {
     pub(super) bytes: &'a [u8],
@@ -50,6 +59,11 @@ pub(crate) struct Scanner<'a> {
     /// See [`Overlay`].
     pub(super) function_body_ends: Vec<u32>,
     pub(super) implicit_closes: Vec<ImplicitClose>,
+    /// See [`ComponentSyntax`].
+    pub(super) components: ComponentSyntax,
+    /// Whether the file can hold `component` declarations and `renders` types.
+    pub(super) component_syntax: bool,
+    pub(super) readings: ComponentReadings,
     pub(super) first_root: u32,
     pub(super) last_root: u32,
     pub(super) parents: Vec<u32>,
@@ -81,6 +95,9 @@ impl<'a> Scanner<'a> {
             case_expressions: Vec::new(),
             function_body_ends: Vec::new(),
             implicit_closes: Vec::new(),
+            components: ComponentSyntax::default(),
+            component_syntax: true,
+            readings: ComponentReadings::default(),
             first_root: NONE,
             last_root: NONE,
             parents: Vec::with_capacity(8),
@@ -91,6 +108,18 @@ impl<'a> Scanner<'a> {
 
     pub(crate) fn new_for_parser(source: &'a str) -> Self {
         Self::new_bytes(source.as_bytes())
+    }
+
+    /// [`Self::new_for_parser`] with the parser's own readings of `component` and `renders`, or
+    /// `None` for a file that can't use either.
+    pub(crate) fn new_with_component_readings(
+        source: &'a str,
+        readings: Option<&ComponentReadings>,
+    ) -> Self {
+        let mut scanner = Self::new_for_parser(source);
+        scanner.component_syntax = readings.is_some();
+        scanner.readings = readings.cloned().unwrap_or_default();
+        scanner
     }
 
     pub(crate) fn new_for_surrogate_classification(source: &'a [u8], offsets: &[u32]) -> Self {
@@ -105,6 +134,17 @@ impl<'a> Scanner<'a> {
         let source_len = to_u32(self.bytes.len())?;
         self.scan_region(0, None)?;
         Ok(self.into_overlay(source_len))
+    }
+
+    /// [`Self::finish`], keeping what the scan recorded about components when it fails, because
+    /// core's parser reports an error in a header before one further on.
+    pub(crate) fn finish_or_components(mut self) -> Result<Overlay, ParserScanFailure> {
+        let scanned = to_u32(self.bytes.len())
+            .and_then(|source_len| self.scan_region(0, None).map(|_| source_len));
+        match scanned {
+            Ok(source_len) => Ok(self.into_overlay(source_len)),
+            Err(error) => Err(ParserScanFailure { error, components: Box::new(self.components) }),
+        }
     }
 
     /// [`Self::finish`], also handing back the statement-position markup openings the scan

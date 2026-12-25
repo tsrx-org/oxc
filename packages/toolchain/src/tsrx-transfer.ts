@@ -407,7 +407,7 @@ function omitTsrxCoreCompatDefault(type, key, value) {
       key === "superTypeArguments" ||
       key === "typeAnnotation" ||
       key === "typeArguments" ||
-      key === "typeParameters" ||
+      (key === "typeParameters" && type !== "ComponentDeclaration") ||
       (type === "RestElement" && key === "value"))
   ) {
     return true;

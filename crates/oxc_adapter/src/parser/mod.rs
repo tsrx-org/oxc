@@ -20,7 +20,8 @@ use tsrx_tape_schema::{
 };
 
 use crate::{
-    DynamicTagContract, InvalidDynamicTag, SourceKind, validate_dynamic_tags_with_synthetic_calls,
+    ComponentContract, ComponentReport, DynamicTagContract, InvalidDynamicTag, SourceKind,
+    components::check_components, validate_dynamic_tags_with_synthetic_calls,
 };
 pub use ordinary::{
     OrdinaryComment, OrdinaryDiagnostic, OrdinaryDiagnosticLabel, OrdinaryDynamicImport,
@@ -68,6 +69,8 @@ pub struct ProjectedParseRequest<'a> {
     pub rejection_metadata: RejectionMetadata,
     pub dynamic_tags: Option<DynamicTagContract<'a>>,
     pub synthetic_callee_spans: &'a [(u32, u32)],
+    /// The stand-ins for `component` declarations and `renders` types to look up in the Program.
+    pub components: Option<ComponentContract<'a>>,
 }
 
 #[derive(Debug)]
@@ -85,6 +88,8 @@ pub struct ProjectedParseResult {
     /// Dynamic tag expressions that parse but aren't an allowed form, in projected bytes and
     /// the order `@tsrx/core` reports them. They never fail the parse: the Program is kept and the caller reports them.
     pub invalid_dynamic_tags: Vec<InvalidDynamicTag>,
+    /// What OXC read at each stand-in, when the request has any and there is a Program.
+    pub components: Option<ComponentReport>,
     pub syntax_failed: bool,
     pub panicked: bool,
 }
@@ -264,6 +269,7 @@ fn parse_to_projected_tape_with_retention(
             errors,
             suppressed_diagnostics,
             invalid_dynamic_tags: Vec::new(),
+            components: None,
             syntax_failed: true,
             panicked: parsed.fatal_error,
         });
@@ -277,6 +283,7 @@ fn parse_to_projected_tape_with_retention(
         request.synthetic_callee_spans,
     )
     .map_err(|error| ProjectedParseError::Invariant(error.to_string()))?;
+    let components = request.components.map(|contract| check_components(&parsed.program, contract));
     if request.show_semantic_errors && !syntax_failed {
         let semantic = SemanticBuilder::new_compiler().build(&parsed.program);
         append_diagnostics(&mut errors, semantic.diagnostics.iter(), DiagnosticPhase::Semantic)?;
@@ -296,6 +303,7 @@ fn parse_to_projected_tape_with_retention(
         errors,
         suppressed_diagnostics,
         invalid_dynamic_tags,
+        components,
         syntax_failed,
         panicked: parsed.fatal_error,
     })

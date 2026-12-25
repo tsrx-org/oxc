@@ -5,6 +5,7 @@ use tsrx_tape_schema::{DiagnosticPhase, DiagnosticTable, ParseCompleteness, Tape
 
 use crate::{
     TsrxParseError, TsrxParseResult,
+    components::{carry_component_errors, is_component_error},
     pipeline::push_multiple_output_diagnostics,
     reconstruct::{MULTIPLE_OUTPUTS_MESSAGE, collect_multiple_output_diagnostics},
     utf16_result::{program_reachable_objects, try_map_program_spans},
@@ -17,13 +18,13 @@ pub(super) fn finish(
     authored_source: &str,
     filename: &str,
 ) -> Result<TsrxParseResult, TsrxParseError> {
-    // A candidate is usable when the repaired source parsed completely, or when the only thing
-    // keeping it from `Complete` is the recoverable multiple-output grammar diagnostic: that
-    // tree is still the editor's best view, and its diagnostics are re-derived below in
-    // authored coordinates instead of being dropped with the candidate.
+    // A candidate is usable when the repaired source parsed completely, or when the only things
+    // keeping it from `Complete` are the recoverable multiple-output and `component` grammar
+    // diagnostics: that tree is still the editor's best view, and its diagnostics are given below
+    // in authored coordinates instead of being dropped with the candidate.
     let usable = match recovered.status {
         ParseCompleteness::Complete => true,
-        ParseCompleteness::Recovered => only_multiple_output_diagnostics(&recovered.errors),
+        ParseCompleteness::Recovered => only_recoverable_diagnostics(&recovered.errors),
         ParseCompleteness::Failed => false,
     };
     if !usable {
@@ -47,6 +48,13 @@ pub(super) fn finish(
 
     let mut errors = failure.errors;
     if recovered.status == ParseCompleteness::Recovered {
+        carry_component_errors(
+            &mut errors,
+            &recovered.errors,
+            |span| map_span(source, span),
+            filename,
+            authored_source,
+        )?;
         let multiple_outputs = collect_multiple_output_diagnostics(&program)?;
         push_multiple_output_diagnostics(
             &mut errors,
@@ -67,11 +75,12 @@ pub(super) fn finish(
     ))
 }
 
-fn only_multiple_output_diagnostics(errors: &DiagnosticTable) -> bool {
+fn only_recoverable_diagnostics(errors: &DiagnosticTable) -> bool {
     !errors.is_empty()
         && errors.records().iter().all(|record| {
             record.phase == DiagnosticPhase::Grammar
-                && errors.string(record.message) == Some(MULTIPLE_OUTPUTS_MESSAGE)
+                && (errors.string(record.message) == Some(MULTIPLE_OUTPUTS_MESSAGE)
+                    || is_component_error(errors, record))
         })
 }
 

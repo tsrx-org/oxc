@@ -10,6 +10,12 @@ pub mod parser;
 #[cfg(feature = "editor")]
 pub mod editor;
 
+#[cfg(feature = "parser")]
+mod components;
+
+#[cfg(feature = "parser")]
+pub use components::{ComponentContract, ComponentReport, RendersOperand};
+
 #[cfg(any(feature = "parser", feature = "toolchain"))]
 mod dynamic_tags;
 
@@ -41,7 +47,7 @@ pub use toolchain::{
     RuleFilter, RuleSeverity, SUPPORTED_TSGOLINT_VERSION, TsgolintError, TypeBatchDiagnostic,
     TypeBatchFile, TypeBatchOverlay, TypeBatchResult, TypeLintError, TypeLintRequest,
     TypeLintResult, count_expanded_objects, format, lint, lint_config_without_js_plugins,
-    module_specifiers, write_check_report_path,
+    module_specifiers, parses_projection, write_check_report_path,
 };
 
 pub const OXC_REVISION: &str = "5a6e37e5cf895143a5b34050c50109c46e2ae96a";

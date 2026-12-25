@@ -64,6 +64,7 @@ fn projected_dynamic_scaffold_is_validated_and_serialized_in_one_parse() {
             original_offsets: &offsets,
         }),
         synthetic_callee_spans: &[],
+        components: None,
     })
     .expect("flat dynamic scaffold serialization");
     assert!(!projected.panicked);
@@ -103,6 +104,7 @@ fn flat_serializer_matches_public_oxc_estree_serialization() {
         rejection_metadata: RejectionMetadata::None,
         dynamic_tags: None,
         synthetic_callee_spans: &[],
+        components: None,
     })
     .expect("flat serialization");
     assert!(!projected.panicked);

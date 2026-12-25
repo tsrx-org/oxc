@@ -7,8 +7,11 @@ use crate::{
 };
 
 use super::Scanner;
+use super::component::{ComponentScan, WordContext};
 use super::lexical::unsupported_at_construct;
-use super::lexical::{line_terminator_len, previous_significant_byte, trivia_whitespace_len};
+use super::lexical::{
+    line_terminator_len, previous_significant_byte, trivia_whitespace_len, unicode_space_len,
+};
 use super::stack::TinyStack;
 
 impl Scanner<'_> {
@@ -70,16 +73,29 @@ impl Scanner<'_> {
         // The offset of a template body `@{` found right after a return type annotation.
         let mut return_type_body = None;
         let mut token_end = region_start;
+        let mut components = ComponentScan::default();
 
         while index < self.bytes.len() {
             let byte = self.bytes[index];
-            let whitespace = trivia_whitespace_len(self.bytes, index);
+            let whitespace = if byte.is_ascii() {
+                trivia_whitespace_len(self.bytes, index)
+            } else {
+                line_terminator_len(self.bytes, index).max(unicode_space_len(self.bytes, index))
+            };
             if whitespace != 0 {
                 index += whitespace;
                 continue;
             }
             let comment = byte == b'/' && matches!(self.bytes.get(index + 1), Some(b'/' | b'*'));
             let previous_token_end = token_end;
+            if !comment
+                && components.is_in_head(delimiters.len())
+                && let Some(binding) =
+                    self.scan_component_head_token(&mut components, index, previous_token_end)?
+            {
+                index = binding;
+                continue;
+            }
 
             let follows_arrow = pending_arrow_body;
             pending_arrow_body = false;
@@ -305,6 +321,7 @@ impl Scanner<'_> {
                     delimiters.push((close, block));
                     if byte == b'(' {
                         parens.push((pending_control_paren, follows_name));
+                        components.open_parenthesis(index, delimiters.len());
                     }
                     pending_control_paren = false;
                     closed_control_paren = false;
@@ -315,6 +332,8 @@ impl Scanner<'_> {
                 }
                 b')' | b']' | b'}' => {
                     let mut closed_block = false;
+                    let closes_component_head =
+                        byte == b')' && components.is_in_head(delimiters.len());
                     if delimiters.last().is_some_and(|delimiter| delimiter.0 == byte) {
                         if byte == b'}' && function_bodies.last() == Some(delimiters.len()) {
                             function_bodies.pop();
@@ -348,6 +367,12 @@ impl Scanner<'_> {
                         {
                             return_type_body = Some(body);
                         }
+                        if closes_component_head
+                            && let Some(body) =
+                                self.scan_component_header_end(&mut components, index)?
+                        {
+                            return_type_body = Some(body);
+                        }
                         closed_control_paren = control;
                         control
                     } else if byte == b'}' {
@@ -372,7 +397,7 @@ impl Scanner<'_> {
                     pending_statement_body = false;
                 }
                 _ if self.identifier_start_width(index).is_some() => {
-                    let end = self.skip_identifier(index);
+                    let mut end = self.skip_identifier(index);
                     let identifier = &self.bytes[index..end];
                     let type_position = identifier == b"void"
                         && previous_significant_byte(self.bytes, index) == Some(b':');
@@ -402,6 +427,35 @@ impl Scanner<'_> {
                     closed_control_paren = false;
                     pending_statement_body = matches!(identifier, b"else" | b"do");
                     pending_parameter_list = true;
+                    if self.component_syntax
+                        && matches!(
+                            identifier,
+                            b"component"
+                                | b"renders"
+                                | b"extends"
+                                | b"as"
+                                | b"satisfies"
+                                | b"async"
+                                | b"declare"
+                                | b"class"
+                                | b"const"
+                                | b"import"
+                                | b"let"
+                                | b"type"
+                                | b"var"
+                        )
+                    {
+                        let context = WordContext {
+                            previous_end: previous_token_end,
+                            region_start,
+                            statements: root_control_start.is_none()
+                                && delimiters
+                                    .last()
+                                    .map_or(closing != Some(b')'), |(close, _)| close == b'}'),
+                            depth: delimiters.len(),
+                        };
+                        end = self.scan_contextual_word(&mut components, index, end, context)?;
+                    }
                     index = end;
                 }
                 b'+' | b'-'

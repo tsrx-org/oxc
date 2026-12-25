@@ -1,4 +1,5 @@
 mod builder;
+mod components;
 mod format;
 mod lift;
 mod lint;
@@ -10,6 +11,7 @@ use std::borrow::Cow;
 
 use crate::{diagnostics::ProjectionError, model::Overlay};
 
+pub use components::copied_renders_type;
 pub use format::{FormatProjection, project_for_format};
 pub use lift::lift_formatted;
 pub use lint::{project, project_for_lint};
@@ -21,9 +23,11 @@ fn parser_overlay<'a>(
     overlay: &'a Overlay,
 ) -> Result<Cow<'a, Overlay>, ProjectionError> {
     marker::validate_overlay_source(source, overlay)?;
-    if overlay.has_parser_metadata() {
-        Ok(Cow::Borrowed(overlay))
+    let overlay = if overlay.has_parser_metadata() {
+        Cow::Borrowed(overlay)
     } else {
-        crate::scan_for_parser(source).map(Cow::Owned)
-    }
+        Cow::Owned(crate::scan_for_parser(source)?)
+    };
+    components::refuse_component_syntax(source, &overlay)?;
+    Ok(overlay)
 }

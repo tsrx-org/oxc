@@ -11,6 +11,7 @@ fn syntax_core_has_upstream_oriented_private_module_boundaries() {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
     for path in [
         "src/diagnostics.rs",
+        "src/component_syntax.rs",
         "src/model.rs",
         "src/scanner/mod.rs",
         "src/scanner/stack.rs",
@@ -22,6 +23,7 @@ fn syntax_core_has_upstream_oriented_private_module_boundaries() {
         "src/projection/mod.rs",
         "src/projection/mapping.rs",
         "src/projection/builder.rs",
+        "src/projection/components.rs",
         "src/projection/lint.rs",
         "src/projection/types.rs",
         "src/projection/format.rs",
@@ -50,6 +52,7 @@ fn the_parser_lanes_mirror_the_base_scanner_and_projection_module_boundaries() {
         "src/parser_scanner/state.rs",
         "src/parser_scanner/region.rs",
         "src/parser_scanner/control.rs",
+        "src/parser_scanner/component.rs",
         "src/parser_scanner/header.rs",
         "src/parser_scanner/jsx.rs",
         "src/parser_scanner/lexical.rs",

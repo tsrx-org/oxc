@@ -2,6 +2,7 @@
 //! abandoned without leaving half-built nodes behind.
 
 use crate::{
+    component_syntax::ComponentSyntaxMark,
     diagnostics::{ProjectionError, to_u32},
     model::{
         ByteSpan, Clause, ClauseRole, ControlContext, ControlKind, ForHeader, NONE, Overlay,
@@ -31,6 +32,7 @@ pub(super) struct Checkpoint {
     pub(super) case_expressions: usize,
     pub(super) function_body_ends: usize,
     pub(super) implicit_closes: usize,
+    components: ComponentSyntaxMark,
     pub(super) first_root: u32,
     pub(super) last_root: u32,
     pub(super) last_markup_end: usize,
@@ -60,6 +62,7 @@ impl Scanner<'_> {
             case_expressions: self.case_expressions,
             function_body_ends: self.function_body_ends,
             implicit_closes: self.implicit_closes,
+            components: self.components,
             first_root: self.first_root,
             last_root: self.last_root,
         }
@@ -189,6 +192,7 @@ impl Scanner<'_> {
             case_expressions: self.case_expressions.len(),
             function_body_ends: self.function_body_ends.len(),
             implicit_closes: self.implicit_closes.len(),
+            components: self.components.mark(),
             first_root: self.first_root,
             last_root: self.last_root,
             last_markup_end: self.last_markup_end,
@@ -219,6 +223,7 @@ impl Scanner<'_> {
         self.case_expressions.truncate(checkpoint.case_expressions);
         self.function_body_ends.truncate(checkpoint.function_body_ends);
         self.implicit_closes.truncate(checkpoint.implicit_closes);
+        self.components.truncate(checkpoint.components);
         if let Some(probes) = self.surrogate_probes.as_deref() {
             probes.borrow_mut().rollback(checkpoint.probe_changes);
         }

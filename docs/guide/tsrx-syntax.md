@@ -111,6 +111,46 @@ stripped; edge comments are retained), so equivalent opening and closing
 expressions match. Dynamic tag expressions containing *nested dynamic JSX* are
 not yet supported.
 
+## Component declarations
+
+A `component` declaration names a component and its props, and can say what it
+renders. Each parameter is one prop and needs a type:
+
+```tsrx no-playground
+export component Panel<T>(
+  title: string,
+  'data-id' as id?: string,
+  items as [first, second]: [T, T],
+  open: boolean = false,
+  ...rest: PanelProps
+) renders? Header @{
+  <Header {title} {id} />
+}
+```
+
+The body is a `{ }` block or an `@{ }` container. A declaration can follow
+`export` and `export default`.
+
+`renders` is also a type operator, wherever a type can start: `renders Header`,
+`renders? Header`, and `renders* Header`. It takes a component's name, a type
+parameter, `'svg'`, or a union of these in parentheses. The `?` or `*` touches
+the word, and the operand is on the same line, except in a component's own
+clause.
+
+`component` and `renders` are names everywhere else, so
+`const component = renders(a);` means what it did before. Neither word is special
+in a `.ts`, `.tsx`, `.js`, or `.jsx` file.
+
+Mistakes have the codes of `@tsrx/core`'s parser: `TSRX4004` for the
+declaration, `TSRX4005` for its parameters, and `TSRX4006` for `renders`. A
+normal parse throws the first error, and `collect` and `loose` mode record it
+and keep the tree. The rules that `@tsrx/core` checks after parsing, such as a
+component declared in another component, are not reported here.
+
+Only the parser reads this syntax so far. The linter and the formatter stop at
+the first `component` declaration or `renders` type in a file and leave the file
+as it is. See [Limitations](/reference/limitations#syntax).
+
 ## Raw style elements
 
 Lowercase raw `<style>` elements are recognized with opaque payload spans. The

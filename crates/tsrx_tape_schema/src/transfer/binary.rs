@@ -27,6 +27,7 @@ enum CompatNodeType {
     ArrayPattern,
     AssignmentPattern,
     Class,
+    ComponentDeclaration,
     Export,
     Identifier,
     ImportDeclaration,
@@ -45,6 +46,7 @@ fn compat_node_type(value: &str) -> CompatNodeType {
         r#""ArrayPattern""# => CompatNodeType::ArrayPattern,
         r#""AssignmentPattern""# => CompatNodeType::AssignmentPattern,
         r#""ClassDeclaration""# | r#""ClassExpression""# => CompatNodeType::Class,
+        r#""ComponentDeclaration""# => CompatNodeType::ComponentDeclaration,
         r#""ExportAllDeclaration""# | r#""ExportNamedDeclaration""# => CompatNodeType::Export,
         r#""Identifier""# => CompatNodeType::Identifier,
         r#""ImportDeclaration""# => CompatNodeType::ImportDeclaration,
@@ -183,8 +185,9 @@ impl BinaryProgramSerializer {
                     | "superTypeArguments"
                     | "typeAnnotation"
                     | "typeArguments"
-                    | "typeParameters"
-            ) || key == "value" && matches!(node_type, CompatNodeType::RestElement))
+            ) || key == "typeParameters"
+                && !matches!(node_type, CompatNodeType::ComponentDeclaration)
+                || key == "value" && matches!(node_type, CompatNodeType::RestElement))
         {
             return Ok(true);
         }

@@ -206,6 +206,9 @@ fn build_allowed_gaps(
         }
     }
 
+    // It writes the words of `component` and `renders` syntax as TSX ones.
+    let component_gaps = overlay.components.edits.iter().map(|edit| edit.span).collect::<Vec<_>>();
+
     let streams = [
         token_gaps.as_slice(),
         header_gaps.as_slice(),
@@ -213,8 +216,9 @@ fn build_allowed_gaps(
         embedded_gaps.as_slice(),
         text_gt_gaps.as_slice(),
         shorthand_gaps.as_slice(),
+        component_gaps.as_slice(),
     ];
-    let mut cursors = [0_usize; 6];
+    let mut cursors = [0_usize; 7];
     let total = streams.iter().map(|stream| stream.len()).sum();
     let mut merged = Vec::with_capacity(total);
     loop {

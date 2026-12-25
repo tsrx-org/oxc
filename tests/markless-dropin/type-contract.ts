@@ -38,4 +38,19 @@ const result: VolarMappingsResult = {
 	sourceAst,
 };
 
+declare const declaration: AST.ComponentDeclaration;
+const props: Array<string | null> = declaration.params.map((param) =>
+	param.type === 'RestElement'
+		? null
+		: param.name.type === 'Literal'
+			? param.name.value
+			: param.name.name,
+);
+const operator: 'renders' | 'renders?' | 'renders*' | undefined = declaration.rendersType?.operator;
+const output: AST.Node | null | undefined =
+	declaration.body.type === 'JSXCodeBlock' ? declaration.body.render : undefined;
+
 void result;
+void props;
+void operator;
+void output;

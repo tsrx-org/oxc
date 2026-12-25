@@ -129,6 +129,13 @@ has no home there once the tag is restored, so it is moved in front of the tag
 as a comment-only child, `{/* note */}`, and formatted like any other comment,
 including by `jsdoc`.
 
+## Component declarations are refused, not formatted
+
+The formatter can't print a [`component` declaration or a `renders`
+type](/guide/tsrx-syntax#component-declarations) yet. It stops with the position
+of the first one, before anything is written, and never prints it as something
+else.
+
 ## CSS inside `<style>` is preserved, not formatted
 
 Bytes inside a raw `<style>` element are copied through exactly as you wrote

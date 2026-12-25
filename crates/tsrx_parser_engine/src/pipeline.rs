@@ -10,8 +10,9 @@ use oxc_adapter::{
     },
 };
 use tsrx_syntax::{
-    ImplicitClose, Overlay, OverlayView, PARSER_RECOVERY_DIAGNOSTIC, ProjectionView,
-    SyntheticAnchor, project_for_parser, recover_for_parser, scan_for_parser,
+    ComponentReadings, ImplicitClose, Overlay, OverlayView, PARSER_RECOVERY_DIAGNOSTIC,
+    ProjectionError, ProjectionView, SyntheticAnchor, project_for_parser, recover_for_parser,
+    scan_for_parser_with_readings,
 };
 use tsrx_tape_schema::{
     CommentTable, DiagnosticPhase, DiagnosticSeverity, DiagnosticTable, FlatTape, ModuleTable,
@@ -20,6 +21,11 @@ use tsrx_tape_schema::{
 
 use crate::{
     TsrxParseError, TsrxParseOptions, TsrxParseRecovery, TsrxParseResult,
+    components::{
+        ComponentText, ProjectedComponents, REREAD_LIMIT, Verdict, add_readings,
+        allows_component_syntax, doubtful_word, errors_in_tree, first_error_offset, merge_errors,
+        merge_failure, settle_readings,
+    },
     grammar_result::{
         authored_grammar_result, grammar_result, grammar_result_with_rejection_module_names,
         projection_grammar_result,
@@ -27,7 +33,7 @@ use crate::{
     lexical, projection,
     reconstruct::{
         RecoverableDiagnostic, collect_multiple_output_diagnostics, finalize_reachable_spans,
-        reconstruct_projected, restore_jsx_text_gts,
+        reconstruct_components, reconstruct_projected, restore_jsx_text_gts,
     },
     recovery,
     results::{reconstruct_diagnostics, reconstruct_module},
@@ -191,6 +197,27 @@ fn push_invalid_dynamic_tag_diagnostics(
     Ok(())
 }
 
+/// How one scan reads the `component` and `renders` words of a source.
+#[derive(Clone, Copy)]
+struct Reading<'a> {
+    /// `None` where neither word has a meaning of its own.
+    words: Option<&'a ComponentReadings>,
+    /// Whether the parse stopped with an earlier reading.
+    after_rejection: bool,
+}
+
+/// What one scan and parse of a source came to.
+enum Attempt {
+    Finished(TsrxParseResult),
+    /// OXC read a `component` or `renders` another way than the scan did.
+    Misread(ComponentReadings),
+    /// The parse stopped at this authored offset. It can be because of how the scan read the
+    /// `renders` at the other one.
+    Rejected(TsrxParseResult, u32, Option<u32>),
+}
+
+/// Parses `source`, again where the scan read a `component` or `renders` the wrong way. A source
+/// without either word is always scanned and parsed once.
 fn parse_tsrx_utf8_source_once<W: Utf16WorkObserver>(
     source: &str,
     options: TsrxParseOptions<'_>,
@@ -199,16 +226,83 @@ fn parse_tsrx_utf8_source_once<W: Utf16WorkObserver>(
     retain_module: bool,
     observer: &mut W,
 ) -> Result<TsrxParseResult, TsrxParseError> {
+    let component_syntax = allows_component_syntax(options.filename);
+    let mut readings = ComponentReadings::default();
+    let mut rejected: Option<(TsrxParseResult, u32)> = None;
+    let mut rereads = 0;
+    loop {
+        let attempt = parse_with_readings(
+            source,
+            options,
+            Reading {
+                words: component_syntax.then_some(&readings),
+                after_rejection: rejected.is_some(),
+            },
+            defer_compaction,
+            retain_rejection_module_names,
+            retain_module,
+            observer,
+        )?;
+        match (attempt, rejected.take()) {
+            (Attempt::Finished(result), _) => return Ok(result),
+            (Attempt::Misread(more), earlier) => {
+                if more == ComponentReadings::default() {
+                    let (earlier, _) = earlier.ok_or(TsrxParseError::Unsupported(
+                        "a `renders` type has two contradicting readings",
+                    ))?;
+                    return Ok(earlier);
+                }
+                add_readings(&mut readings, more);
+                rejected = earlier;
+            }
+            (Attempt::Rejected(result, at, word), earlier) => {
+                // A reading is better when the parse gets further with it.
+                let (best, stopped) = match earlier {
+                    Some((earlier, stopped)) if at <= stopped => (earlier, stopped),
+                    _ => (result, at),
+                };
+                rereads += 1;
+                let Some(word) = word.filter(|_| at >= stopped && rereads <= REREAD_LIMIT) else {
+                    return Ok(best);
+                };
+                add_readings(
+                    &mut readings,
+                    ComponentReadings { flipped_renders: vec![word], ..Default::default() },
+                );
+                rejected = Some((best, stopped));
+            }
+        }
+    }
+}
+
+fn parse_with_readings<W: Utf16WorkObserver>(
+    source: &str,
+    options: TsrxParseOptions<'_>,
+    reading: Reading<'_>,
+    defer_compaction: bool,
+    retain_rejection_module_names: bool,
+    retain_module: bool,
+    observer: &mut W,
+) -> Result<Attempt, TsrxParseError> {
     observer.record_scan();
-    let overlay = match scan_for_parser(source) {
+    let overlay = match scan_for_parser_with_readings(source, reading.words) {
         Ok(overlay) => overlay,
-        Err(error) => {
-            return projection_grammar_result(
+        Err(failure) => {
+            let mut result = projection_grammar_result(
                 source,
                 options.filename,
-                &error,
+                &failure.error,
                 retain_rejection_module_names,
-            );
+            )?;
+            // An element or a block without an end is reported at its start, once everything in it
+            // has been read.
+            let at = match failure.error {
+                ProjectionError::UnsupportedSyntax { offset, .. }
+                | ProjectionError::MalformedSyntax { offset, .. } => offset,
+                _ => u32::MAX,
+            };
+            merge_failure(&mut result.errors, &failure.components, at, options.filename, source)?;
+            return Ok(Attempt::Rejected(result, at, None));
         }
     };
     let overlay_view = overlay.view();
@@ -220,6 +314,7 @@ fn parse_tsrx_utf8_source_once<W: Utf16WorkObserver>(
         && overlay_view.jsx_text_comments.is_empty()
         && overlay_view.jsx_text_gts.is_empty()
         && overlay_view.parser_shorthand_attributes.is_empty()
+        && overlay_view.components.is_empty()
     {
         return parse_direct(
             source,
@@ -227,12 +322,14 @@ fn parse_tsrx_utf8_source_once<W: Utf16WorkObserver>(
             retain_rejection_module_names,
             retain_module,
             observer,
-        );
+        )
+        .map(Attempt::Finished);
     }
     parse_projected(
         source,
         options,
-        &overlay,
+        overlay,
+        reading,
         defer_compaction,
         retain_rejection_module_names,
         retain_module,
@@ -263,6 +360,7 @@ fn parse_direct<W: Utf16WorkObserver>(
         rejection_metadata: rejection_metadata(retain_rejection_module_names),
         dynamic_tags: None,
         synthetic_callee_spans: &[],
+        components: None,
     };
     let parsed = if retain_module {
         parse_to_projected_tape(request)
@@ -311,17 +409,18 @@ fn parse_direct<W: Utf16WorkObserver>(
     clippy::too_many_lines,
     reason = "the projected parse is one linear pipeline; splitting it would hide the stage order rather than clarify it"
 )]
+#[expect(clippy::too_many_arguments, reason = "the options of a parse and its scan")]
 fn parse_projected<W: Utf16WorkObserver>(
     source: &str,
     options: TsrxParseOptions<'_>,
-    overlay: &Overlay,
+    mut overlay: Overlay,
+    reading: Reading<'_>,
     defer_compaction: bool,
     retain_rejection_module_names: bool,
     retain_module: bool,
     observer: &mut W,
-) -> Result<TsrxParseResult, TsrxParseError> {
-    let overlay_view = overlay.view();
-    let projected = project_for_parser(source, overlay).map_err(TsrxParseError::from)?;
+) -> Result<Attempt, TsrxParseError> {
+    let projected = project_for_parser(source, &overlay).map_err(TsrxParseError::from)?;
     let projection_view = projected.view();
     observer.record_projection(
         projection_view.source.len(),
@@ -331,11 +430,12 @@ fn parse_projected<W: Utf16WorkObserver>(
         source,
         options.filename,
         projection_view,
-        overlay_view,
+        overlay.view(),
         retain_rejection_module_names,
     )? {
-        return Ok(result);
+        return Ok(Attempt::Finished(result));
     }
+    let projected_components = ProjectedComponents::new(overlay.components(), &projected)?;
 
     let dynamic_contract = projected.dynamic_contract().map(|(prefix, count, original_offsets)| {
         DynamicTagContract { prefix, count, original_offsets }
@@ -357,6 +457,7 @@ fn parse_projected<W: Utf16WorkObserver>(
         rejection_metadata: rejection_metadata(retain_rejection_module_names),
         dynamic_tags: dynamic_contract,
         synthetic_callee_spans: projected.synthetic_callee_spans(),
+        components: (!overlay.components().is_empty()).then(|| projected_components.contract()),
     };
     let parsed = if retain_module {
         parse_to_projected_tape(request)
@@ -376,10 +477,32 @@ fn parse_projected<W: Utf16WorkObserver>(
         errors: projected_errors,
         suppressed_diagnostics: parser_suppressed_diagnostics,
         invalid_dynamic_tags,
+        components: component_report,
         syntax_failed,
         panicked: _,
     } = parsed;
     require_one_oxc_parse(parse_count)?;
+    // A tree that OXC repaired can have dropped a word, which says nothing about its reading.
+    if let Some(report) = component_report.filter(|_| !syntax_failed)
+        && let Some(readings) = reading.words
+    {
+        match settle_readings(
+            overlay.components_mut(),
+            &report,
+            readings,
+            projection_view.segments,
+        )? {
+            Verdict::Misread(more) => return Ok(Attempt::Misread(more)),
+            Verdict::Contradicted if reading.after_rejection => {
+                return Ok(Attempt::Misread(ComponentReadings::default()));
+            }
+            Verdict::Contradicted | Verdict::Confirmed => {}
+        }
+    }
+    let overlay_view = overlay.view();
+    let component_text = ComponentText::new(overlay_view.components, &projected);
+    let stopped_at =
+        first_error_offset(&projected_errors, projection_view.segments, component_text);
     rejection_module_names.try_map_spans(|span| {
         projection::map_affine_span(projection_view.segments, span).ok_or_else(|| {
             TsrxParseError::Adapter(
@@ -399,7 +522,8 @@ fn parse_projected<W: Utf16WorkObserver>(
     let (mut errors, projection_suppressed_diagnostics) = reconstruct_diagnostics(
         projected_errors,
         projection_view.segments,
-        options.recovery == TsrxParseRecovery::Editor,
+        component_text,
+        options.recovery == TsrxParseRecovery::Editor || !overlay_view.components.is_empty(),
     )?;
     push_invalid_dynamic_tag_diagnostics(
         source,
@@ -414,12 +538,17 @@ fn parse_projected<W: Utf16WorkObserver>(
     render_diagnostic_codeframes(options.filename, source, &mut errors)
         .map_err(TsrxParseError::from)?;
     if syntax_failed && program.is_none() {
-        return TsrxParseResult::failed_with_rejection_module_names(
+        let components = overlay_view.components;
+        merge_failure(&mut errors, components, stopped_at, options.filename, source)?;
+        let result = TsrxParseResult::failed_with_rejection_module_names(
             comments,
             errors,
             suppressed_diagnostics,
             rejection_module_names,
-        );
+        )?;
+        let doubtful =
+            reading.words.and_then(|readings| doubtful_word(components, readings, stopped_at));
+        return Ok(Attempt::Rejected(result, stopped_at, doubtful));
     }
     let prefix = prefix.ok_or(TsrxParseError::Unsupported("missing marker namespace"))?;
     let tape = program.ok_or(TsrxParseError::Unsupported("missing projected Program"))?;
@@ -433,6 +562,7 @@ fn parse_projected<W: Utf16WorkObserver>(
         filename: options.filename,
         overlay: overlay_view,
         projection: projection_view,
+        component_text,
         anchors: projected.anchors(),
         prefix,
         tape,
@@ -445,6 +575,7 @@ fn parse_projected<W: Utf16WorkObserver>(
         rejection_module_names,
     }
     .finish()
+    .map(Attempt::Finished)
 }
 
 fn projected_validation_failure(
@@ -482,6 +613,7 @@ struct ProjectedCompletion<'source, 'filename, 'overlay, 'projection> {
     filename: &'filename str,
     overlay: OverlayView<'overlay>,
     projection: ProjectionView<'projection>,
+    component_text: ComponentText<'projection>,
     anchors: &'projection [SyntheticAnchor],
     prefix: &'projection str,
     tape: FlatTape,
@@ -498,7 +630,15 @@ impl ProjectedCompletion<'_, '_, '_, '_> {
     fn finish(mut self) -> Result<TsrxParseResult, TsrxParseError> {
         let module = self
             .projected_module
-            .map(|projected| reconstruct_module(projected, self.projection.segments, self.overlay))
+            .take()
+            .map(|projected| {
+                reconstruct_module(
+                    projected,
+                    self.projection.segments,
+                    self.overlay,
+                    self.component_text,
+                )
+            })
             .transpose()?
             .map(|(module, _suppressed_module_records)| module);
         let authored_starts = match reconstruct_projected(
@@ -545,6 +685,43 @@ impl ProjectedCompletion<'_, '_, '_, '_> {
             &finalization_index,
             self.recovered,
         )?;
+        let parameters = reconstruct_components(
+            &mut self.tape,
+            self.source,
+            self.overlay.components,
+            &finalization_index,
+        )?;
+        self.report_recovered_grammar()?;
+        let components = errors_in_tree(self.overlay.components, &parameters);
+        if !components.is_empty() {
+            self.recovered = true;
+            if merge_errors(&mut self.errors, &components, self.filename, self.source)? {
+                return TsrxParseResult::failed_with_rejection_module_names(
+                    self.comments,
+                    self.errors,
+                    self.suppressed_diagnostics,
+                    self.rejection_module_names,
+                );
+            }
+        }
+        if !self.defer_compaction {
+            self.tape.compact_reachable()?;
+        }
+        let build_result =
+            if self.recovered { TsrxParseResult::recovered } else { TsrxParseResult::complete };
+        Ok(build_result(
+            self.tape,
+            module,
+            self.comments,
+            self.errors,
+            self.suppressed_diagnostics,
+            self.defer_compaction,
+            self.rejection_module_names,
+        ))
+    }
+
+    /// Records the authored grammar errors that leave a whole tree.
+    fn report_recovered_grammar(&mut self) -> Result<(), TsrxParseError> {
         // A comment swallowed a closing tag, and the projection closed the element at the `}`
         // that ends it. `@tsrx/core` reports each such element and keeps the tree.
         if !self.overlay.implicit_closes.is_empty() {
@@ -568,20 +745,7 @@ impl ProjectedCompletion<'_, '_, '_, '_> {
                 self.source,
             )?;
         }
-        if !self.defer_compaction {
-            self.tape.compact_reachable()?;
-        }
-        let build_result =
-            if self.recovered { TsrxParseResult::recovered } else { TsrxParseResult::complete };
-        Ok(build_result(
-            self.tape,
-            module,
-            self.comments,
-            self.errors,
-            self.suppressed_diagnostics,
-            self.defer_compaction,
-            self.rejection_module_names,
-        ))
+        Ok(())
     }
 }
 

@@ -29,6 +29,8 @@ pub(super) struct Builder<'a> {
     text_gt: usize,
     /// Next unwritten entry of `overlay.implicit_closes`.
     implicit_close: usize,
+    /// Where each written entry of `overlay.components.edits` starts in the output.
+    component_edits: Vec<u32>,
     anchors: Vec<SyntheticAnchor>,
 }
 impl<'a> Builder<'a> {
@@ -63,6 +65,7 @@ impl<'a> Builder<'a> {
             text_comment: 0,
             text_gt: 0,
             implicit_close: 0,
+            component_edits: Vec::new(),
             anchors: Vec::new(),
         }
     }
@@ -72,6 +75,7 @@ impl<'a> Builder<'a> {
         if self.text_comment != self.overlay.jsx_text_comments.len()
             || self.text_gt != self.overlay.jsx_text_gts.len()
             || self.implicit_close != self.overlay.implicit_closes.len()
+            || self.component_edits.len() != self.overlay.components.edits.len()
         {
             return Err(ProjectionError::StructuralMismatch);
         }
@@ -84,6 +88,7 @@ impl<'a> Builder<'a> {
             synthetic_generator_spans: Vec::new(),
             synthetic_callee_spans: self.synthetic_callee_spans,
             anchors: self.anchors,
+            component_edits: self.component_edits,
         })
     }
 
@@ -108,8 +113,9 @@ impl<'a> Builder<'a> {
 
     /// Copies an authored span. A JavaScript comment in JSX text inside it is written in braces,
     /// `{/* ... */}` or `{// ...` and a line break, the empty child TSX reads as a comment, a `>`
-    /// in JSX text as [`PARSER_JSX_TEXT_GT_STAND_IN`], and a closing tag a comment swallowed is
-    /// written before the `}` that ends its element.
+    /// in JSX text as [`PARSER_JSX_TEXT_GT_STAND_IN`], a closing tag a comment swallowed is
+    /// written before the `}` that ends its element, and `component` and `renders` as the function
+    /// and the type operator that stand for them.
     fn copy_original(&mut self, span: ByteSpan) -> Result<(), ProjectionError> {
         let comments = &self.overlay.jsx_text_comments;
         let gts = &self.overlay.jsx_text_gts;
@@ -117,6 +123,7 @@ impl<'a> Builder<'a> {
         if self.text_comment == comments.len()
             && self.text_gt == gts.len()
             && self.implicit_close == closes.len()
+            && self.component_edits.len() == self.overlay.components.edits.len()
         {
             return self.copy_verbatim(span);
         }
@@ -138,10 +145,18 @@ impl<'a> Builder<'a> {
                 .get(self.implicit_close)
                 .map(|close| close.offset)
                 .filter(|offset| *offset < span.end);
-            let stop = [comment.map(|comment| comment.start), gt, close]
-                .into_iter()
-                .flatten()
-                .fold(span.end, u32::min);
+            let edit = self
+                .overlay
+                .components
+                .edits
+                .get(self.component_edits.len())
+                .copied()
+                .filter(|edit| edit.span.start < span.end);
+            let stop =
+                [comment.map(|comment| comment.start), gt, close, edit.map(|edit| edit.span.start)]
+                    .into_iter()
+                    .flatten()
+                    .fold(span.end, u32::min);
             self.copy_verbatim(ByteSpan::new(start, stop))?;
             start = stop;
             if let Some(comment) = comment
@@ -181,6 +196,20 @@ impl<'a> Builder<'a> {
                 self.push_anchored("", gt + 1)?;
                 self.text_gt += 1;
                 start = gt + 1;
+                continue;
+            }
+            if let Some(edit) = edit
+                && edit.span.start == stop
+            {
+                if edit.span.end > span.end {
+                    return Err(ProjectionError::StructuralMismatch);
+                }
+                self.component_edits.push(to_u32(self.output.len())?);
+                let text = edit.kind.projected();
+                if !text.is_empty() {
+                    self.push_anchored(text, edit.span.start)?;
+                }
+                start = edit.span.end;
                 continue;
             }
             if stop == span.end {

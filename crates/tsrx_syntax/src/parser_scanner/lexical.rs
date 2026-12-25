@@ -23,6 +23,19 @@ pub(super) fn trivia_whitespace_len(bytes: &[u8], index: usize) -> usize {
     }
 }
 
+/// Width in UTF-8 bytes of a space at this offset that isn't ASCII, or of a byte order mark.
+pub(super) fn unicode_space_len(bytes: &[u8], index: usize) -> usize {
+    match bytes[index..] {
+        [0xc2, 0xa0, ..] => 2,
+        [0xe1, 0x9a, 0x80, ..]
+        | [0xe2, 0x80, 0x80..=0x8a | 0xaf, ..]
+        | [0xe2, 0x81, 0x9f, ..]
+        | [0xe3, 0x80, 0x80, ..]
+        | [0xef, 0xbb, 0xbf, ..] => 3,
+        _ => 0,
+    }
+}
+
 impl Scanner<'_> {
     pub(super) fn scan_template(&mut self, start: usize) -> Result<usize, ProjectionError> {
         let mut index = start + 1;
@@ -269,7 +282,7 @@ impl Scanner<'_> {
 
     /// The offset after the bracket that closes the `(`, `[`, or `{` at `start`, counting nested
     /// brackets of every kind and skipping strings, template literal types, and comments.
-    fn bracket_group_end(&self, start: usize) -> Option<usize> {
+    pub(super) fn bracket_group_end(&self, start: usize) -> Option<usize> {
         let close = match self.bytes.get(start)? {
             b'(' => b')',
             b'[' => b']',
@@ -318,11 +331,27 @@ impl Scanner<'_> {
     /// when no type begins there. This reads the shapes a return type takes: names and member
     /// names with type arguments, literals, bracketed types, unions and intersections, function
     /// types, the type operators, type predicates, and conditional types.
-    fn type_annotation_end(&self, mut index: usize) -> Option<usize> {
+    pub(super) fn type_annotation_end(&self, index: usize) -> Option<usize> {
+        self.type_end(index, false)
+    }
+
+    /// The offset of the first token past the type that begins at `index`, after an expression's
+    /// `as` or `satisfies`. A condition of the expression can follow it.
+    pub(super) fn assertion_end(&self, index: usize) -> Option<usize> {
+        self.type_end(index, true)
+    }
+
+    /// [`Self::type_annotation_end`], or with `paired_colons` one that ends at a `?` without its
+    /// `extends` and at a `:` outside a conditional type.
+    fn type_end(&self, mut index: usize, paired_colons: bool) -> Option<usize> {
         let mut expect_operand = true;
+        let mut extends = 0_usize;
+        let mut conditions = 0_usize;
         loop {
-            index = self.skip_trivia(index).ok()?;
-            let byte = *self.bytes.get(index)?;
+            index = self.skip_space(index).ok()?;
+            let Some(&byte) = self.bytes.get(index) else {
+                return (!expect_operand).then_some(index);
+            };
             let next = self.bytes.get(index + 1).copied();
             if expect_operand {
                 match byte {
@@ -349,28 +378,7 @@ impl Scanner<'_> {
                         expect_operand = false;
                     }
                     _ if self.identifier_start_width(index).is_some() => {
-                        let end = self.skip_identifier(index);
-                        // An import type, `import("module")`, reads its argument here.
-                        if &self.bytes[index..end] == b"import"
-                            && let Ok(open) = self.skip_trivia(end)
-                            && self.bytes.get(open) == Some(&b'(')
-                        {
-                            index = self.bracket_group_end(open)?;
-                            expect_operand = false;
-                            continue;
-                        }
-                        expect_operand = matches!(
-                            &self.bytes[index..end],
-                            b"keyof"
-                                | b"typeof"
-                                | b"readonly"
-                                | b"infer"
-                                | b"unique"
-                                | b"asserts"
-                                | b"new"
-                                | b"abstract"
-                        );
-                        index = end;
+                        (index, expect_operand) = self.type_word_end(index)?;
                     }
                     _ => return None,
                 }
@@ -390,17 +398,23 @@ impl Scanner<'_> {
                         index += 2;
                         expect_operand = true;
                     }
-                    b'?' if !matches!(next, Some(b'?' | b'.')) => {
+                    b'?' if !matches!(next, Some(b'?' | b'.'))
+                        && (extends > 0 || !paired_colons) =>
+                    {
                         index += 1;
+                        extends = extends.saturating_sub(1);
+                        conditions += 1;
                         expect_operand = true;
                     }
-                    b':' => {
+                    b':' if conditions > 0 || !paired_colons => {
                         index += 1;
+                        conditions = conditions.saturating_sub(1);
                         expect_operand = true;
                     }
                     _ if self.bare_keyword_at(index, b"is")
                         || self.bare_keyword_at(index, b"extends") =>
                     {
+                        extends += usize::from(byte == b'e');
                         index = self.skip_identifier(index);
                         expect_operand = true;
                     }
@@ -408,6 +422,78 @@ impl Scanner<'_> {
                 }
             }
         }
+    }
+
+    /// The offset after the word at `index`, where a type is expected, and whether a type still is.
+    fn type_word_end(&self, index: usize) -> Option<(usize, bool)> {
+        let end = self.skip_identifier(index);
+        let word = &self.bytes[index..end];
+        // An import type, `import("module")`, reads its argument here.
+        if word == b"import"
+            && let Ok(open) = self.skip_space(end)
+            && self.bytes.get(open) == Some(&b'(')
+        {
+            return Some((self.bracket_group_end(open)?, false));
+        }
+        if self.component_syntax
+            && word == b"renders"
+            && let Some((_, operand)) = self.renders_operator_at(end, false)
+        {
+            return Some((operand, true));
+        }
+        let operator = matches!(
+            word,
+            b"keyof"
+                | b"typeof"
+                | b"readonly"
+                | b"infer"
+                | b"unique"
+                | b"asserts"
+                | b"new"
+                | b"abstract"
+        );
+        Some((end, operator))
+    }
+
+    /// The offset after the `>` that closes the type arguments or parameters opened by the `<` at
+    /// `start` in an expression, or `None` when that `<` compares instead.
+    pub(super) fn type_argument_list_end(&self, start: usize) -> Option<usize> {
+        let end = self.typed_list_end(start, true)?;
+        let next = self.skip_space(end).ok()?;
+        let compares = match self.bytes.get(next)? {
+            b'0'..=b'9' | b'\'' | b'"' | b'[' | b'{' | b'<' | b'+' | b'-' | b'!' | b'~' => true,
+            _ => {
+                self.identifier_start_width(next).is_some()
+                    && ![b"as".as_slice(), b"satisfies", b"extends", b"in", b"instanceof"]
+                        .iter()
+                        .any(|word| self.bare_keyword_at(next, word))
+            }
+        };
+        (!compares).then_some(end)
+    }
+
+    /// The offset after the `>` that closes the list of types opened by the `<` at `start`, or
+    /// `None` when something else than types is between them. Only type parameters have
+    /// `defaults`.
+    pub(super) fn typed_list_end(&self, start: usize, defaults: bool) -> Option<usize> {
+        let mut index = start + 1;
+        loop {
+            index = self.type_end(index, true)?;
+            match *self.bytes.get(index)? {
+                b'=' if !defaults => return None,
+                b',' | b'=' => {
+                    index = self.skip_space(index + 1).ok()?;
+                    if self.bytes.get(index) == Some(&b'>') {
+                        break;
+                    }
+                }
+                b'>' => break,
+                // A modifier before a type parameter, as in `<const T>`.
+                _ if self.identifier_start_width(index).is_some() => {}
+                _ => return None,
+            }
+        }
+        Some(index + 1)
     }
 
     pub(super) fn skip_line_comment(&self, mut index: usize) -> usize {
@@ -460,6 +546,17 @@ impl Scanner<'_> {
         }
     }
 
+    /// [`Self::skip_trivia`], past spaces that aren't ASCII too.
+    pub(super) fn skip_space(&self, mut index: usize) -> Result<usize, ProjectionError> {
+        loop {
+            index = self.skip_trivia(index)?;
+            match unicode_space_len(self.bytes, index) {
+                0 => return Ok(index),
+                width => index += width,
+            }
+        }
+    }
+
     pub(super) fn skip_ascii_whitespace(&self, mut index: usize, end: usize) -> usize {
         while index < end && self.bytes[index].is_ascii_whitespace() {
             index += 1;
@@ -504,7 +601,9 @@ impl Scanner<'_> {
             return index;
         };
         index += width;
-        while let Some(width) = self.identifier_continue_width(index) {
+        while let Some(width) = self.identifier_continue_width(index)
+            && (width == 1 || unicode_space_len(self.bytes, index) == 0)
+        {
             index += width;
         }
         index

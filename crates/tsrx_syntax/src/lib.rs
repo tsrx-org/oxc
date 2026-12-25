@@ -1,5 +1,6 @@
 //! Lossless, allocation-light TSRX recognition and legal-TSX projection.
 
+mod component_syntax;
 mod diagnostics;
 mod model;
 mod parser_projection;
@@ -10,6 +11,11 @@ mod projection_view;
 mod scanner;
 mod script_end_tags;
 
+pub use component_syntax::{
+    ComponentDeclaration, ComponentEdit, ComponentEditKind, ComponentError, ComponentErrorKind,
+    ComponentParameter, ComponentParameterKind, ComponentSyntax, OPTIONAL_PATTERN_MESSAGE,
+    RendersOperator, RendersReading, RendersSign, authored_name,
+};
 pub use diagnostics::ProjectionError;
 pub use model::{
     ByteSpan, ClauseRole, ControlContext, ControlKind, EmbeddedKind, ForHeader, ImplicitClose,
@@ -23,10 +29,10 @@ pub use parser_projection::{
     MappedProjection as ParserProjection, SyntheticAnchor, project_for_parser,
 };
 pub use parser_recovery::{PARSER_RECOVERY_DIAGNOSTIC, ParserRecovery, recover_for_parser};
-pub use parser_scanner::OpaqueSurrogateContext;
+pub use parser_scanner::{ComponentReadings, OpaqueSurrogateContext, ParserScanFailure};
 pub use projection::{
-    FormatProjection, MappedProjection, TypeProjection, lift_formatted, project,
-    project_for_format, project_for_lint, project_for_types,
+    FormatProjection, MappedProjection, TypeProjection, copied_renders_type, lift_formatted,
+    project, project_for_format, project_for_lint, project_for_types,
 };
 pub use projection_view::{ProjectionSegment, ProjectionView};
 pub use script_end_tags::{
@@ -82,4 +88,17 @@ pub fn scan(source: &str) -> Result<Overlay, ProjectionError> {
 /// Returns the same malformed, unsupported, unterminated, and size failures as [`scan`].
 pub fn scan_for_parser(source: &str) -> Result<Overlay, ProjectionError> {
     parser_scanner::Scanner::new_for_parser(source).finish()
+}
+
+/// [`scan_for_parser`], reading each `component` and `renders` as `readings` says, or both as plain
+/// names when there are none.
+///
+/// # Errors
+///
+/// Returns the failures of [`scan_for_parser`] with what the scan had recorded until then.
+pub fn scan_for_parser_with_readings(
+    source: &str,
+    readings: Option<&ComponentReadings>,
+) -> Result<Overlay, ParserScanFailure> {
+    parser_scanner::Scanner::new_with_component_readings(source, readings).finish_or_components()
 }

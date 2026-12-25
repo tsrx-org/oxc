@@ -38,6 +38,15 @@ TSRX, and neither is code a bundler can consume.
 
 - A dynamic tag whose name expression contains more dynamic JSX, meaning a
   dynamic tag inside a dynamic tag's name, is not supported.
+- **`component` declarations and `renders` types parse, but they can't be linted
+  or formatted yet.** `@tsrx/oxc/parser` and `@tsrx/oxc/tsrx-core-compat` return
+  them as nodes. `oxc-tsrx lint`, `oxc-tsrx fmt`, and the editor report
+  ``unsupported TSRX `component` declaration`` or
+  ``unsupported TSRX `renders` type`` with its position, and never change the
+  file. As with any file that can't be formatted, `fmt --write` then writes none
+  of the files in that run, so add such a file to `ignorePatterns`. In a
+  type-aware run, the import of a file that declares a `component` doesn't
+  resolve.
 
 ## Linting
 

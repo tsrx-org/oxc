@@ -11,6 +11,7 @@ use tsrx_tape_schema::{
 
 use crate::{
     TsrxParseError,
+    components::ComponentText,
     projection::{map_affine_span, map_endpoint, project_authored_start},
 };
 
@@ -75,6 +76,7 @@ pub(super) fn reconstruct_module(
     mut projected: ModuleTable,
     segments: &[ProjectionSegment],
     overlay: OverlayView<'_>,
+    components: ComponentText<'_>,
 ) -> Result<(ModuleTable, u32), TsrxParseError> {
     // Parser projection never introduces a top-level module-syntax form. Preserve OXC's flag
     // independently of entry arrays because TypeScript `export =` and `export as namespace`
@@ -89,6 +91,7 @@ pub(super) fn reconstruct_module(
         &projected_strings,
         segments,
         overlay,
+        components,
         &mut authored,
     )?;
     drop(projected_strings);
@@ -160,6 +163,7 @@ fn reconstruct_static_exports(
     projected_strings: &str,
     segments: &[ProjectionSegment],
     overlay: OverlayView<'_>,
+    components: ComponentText<'_>,
     authored: &mut ModuleTable,
 ) -> Result<usize, TsrxParseError> {
     let mut suppressed = 0;
@@ -169,9 +173,12 @@ fn reconstruct_static_exports(
             .ok_or(TsrxParseError::Unsupported("projected static-export entry range is invalid"))?;
         let mut state = MappingState::default();
         let span = mapped_module_span(segments, record.span, &mut state);
+        let override_span = |entry: StaticExportEntryRecord| {
+            default_expression_code_block_span(entry, segments, overlay)
+                .or_else(|| components.declaration_span(segments, entry.span))
+        };
         for entry in entries {
-            let override_span = default_expression_code_block_span(*entry, segments, overlay);
-            let _ = mapped_export_entry(segments, *entry, override_span, &mut state);
+            let _ = mapped_export_entry(segments, *entry, override_span(*entry), &mut state);
         }
         if !state.retain("mixed authored and synthetic static-export record")? {
             suppressed += 1;
@@ -183,8 +190,8 @@ fn reconstruct_static_exports(
         let entry_start = authored.begin_static_export_entries()?;
         for entry in entries {
             let mut entry_state = MappingState::default();
-            let override_span = default_expression_code_block_span(*entry, segments, overlay);
-            let entry = mapped_export_entry(segments, *entry, override_span, &mut entry_state);
+            let entry =
+                mapped_export_entry(segments, *entry, override_span(*entry), &mut entry_state);
             ensure_retained(
                 &entry_state,
                 "authored static-export mapping changed between validation and emission",
@@ -248,6 +255,7 @@ fn reconstruct_import_metas(
 pub(super) fn reconstruct_diagnostics(
     mut projected: DiagnosticTable,
     segments: &[ProjectionSegment],
+    components: ComponentText<'_>,
     recover_mixed_labels: bool,
 ) -> Result<(DiagnosticTable, u32), TsrxParseError> {
     let mut authored = DiagnosticTable::default();
@@ -267,7 +275,7 @@ pub(super) fn reconstruct_diagnostics(
         }
         let mut state = MappingState::default();
         for label in labels {
-            let _ = mapped_span(segments, label.span, &mut state);
+            state.record(components.authored_span(segments, label.span).is_some());
         }
         let retain = match state.retain("mixed authored and synthetic diagnostic labels") {
             Ok(retain) => retain,
@@ -281,7 +289,7 @@ pub(super) fn reconstruct_diagnostics(
         let label_start = authored.begin_labels()?;
         let mut mapped_labels = 0;
         for label in labels {
-            let Some(span) = map_affine_span(segments, label.span) else {
+            let Some(span) = components.authored_span(segments, label.span) else {
                 if recover_mixed_labels {
                     continue;
                 }
@@ -307,6 +315,34 @@ pub(super) fn reconstruct_diagnostics(
             TsrxParseError::Unsupported("suppressed diagnostic count exceeds 4 GiB")
         })?,
     ))
+}
+
+/// Moves the first `count` diagnostics of `source` to `target`, calling `before` ahead of each one
+/// with its index, and once more at the end.
+pub(super) fn append_diagnostics(
+    target: &mut DiagnosticTable,
+    source: &mut DiagnosticTable,
+    count: usize,
+    mut before: impl FnMut(&mut DiagnosticTable, usize) -> Result<(), TsrxParseError>,
+) -> Result<(), TsrxParseError> {
+    let (records, labels) = source.take_records_and_labels();
+    let strings = source.take_string_storage()?;
+    for (index, record) in records.into_iter().take(count).enumerate() {
+        before(target, index)?;
+        let labels = range_slice(&labels, record.labels)
+            .ok_or(TsrxParseError::Unsupported("diagnostic label range is invalid"))?;
+        let label_start = target.begin_labels()?;
+        for label in labels {
+            target.push_labeled(
+                label.span,
+                optional_string(&strings, label.message)?,
+                label.primary,
+            )?;
+        }
+        let labels = target.finish_labels(label_start, record.labels.length)?;
+        copy_diagnostic(&strings, target, record, labels)?;
+    }
+    before(target, count)
 }
 
 fn copy_diagnostic(
@@ -573,7 +609,7 @@ mod tests {
         TapeSpan,
     };
 
-    use super::{reconstruct_diagnostics, reconstruct_module};
+    use super::{ComponentText, reconstruct_diagnostics, reconstruct_module};
 
     fn authored_segment() -> [ProjectionSegment; 1] {
         [ProjectionSegment { projected: ByteSpan::new(0, 10), original_start: 100, fixable: true }]
@@ -591,8 +627,9 @@ mod tests {
             ))
             .expect("synthetic dynamic import");
         synthetic.push_import_meta(TapeSpan::new(31, 42)).expect("synthetic import.meta");
-        let (authored, suppressed) = reconstruct_module(synthetic, &segments, overlay.view())
-            .expect("synthetic suppression");
+        let (authored, suppressed) =
+            reconstruct_module(synthetic, &segments, overlay.view(), ComponentText::default())
+                .expect("synthetic suppression");
         assert_eq!(suppressed, 2);
         assert_eq!(authored.dynamic_imports(), []);
         assert_eq!(authored.import_metas(), []);
@@ -605,7 +642,9 @@ mod tests {
                 TapeSpan::new(20, 22),
             ))
             .expect("mixed dynamic import");
-        assert!(reconstruct_module(mixed, &segments, overlay.view()).is_err());
+        assert!(
+            reconstruct_module(mixed, &segments, overlay.view(), ComponentText::default()).is_err()
+        );
     }
 
     #[test]
@@ -627,8 +666,9 @@ mod tests {
                 None,
             )
             .expect("coordinate-free diagnostic");
-        let (authored, suppressed) = reconstruct_diagnostics(coordinate_free, &segments, false)
-            .expect("coordinate-free diagnostic survives");
+        let (authored, suppressed) =
+            reconstruct_diagnostics(coordinate_free, &segments, ComponentText::default(), false)
+                .expect("coordinate-free diagnostic survives");
         assert_eq!(suppressed, 0);
         let record = &authored.records()[0];
         assert_eq!(authored.string(record.message), Some("coordinate free"));
@@ -657,7 +697,8 @@ mod tests {
             )
             .expect("synthetic diagnostic");
         let (authored, suppressed) =
-            reconstruct_diagnostics(synthetic, &segments, false).expect("synthetic suppression");
+            reconstruct_diagnostics(synthetic, &segments, ComponentText::default(), false)
+                .expect("synthetic suppression");
         assert!(authored.is_empty());
         assert_eq!(suppressed, 1);
 
@@ -682,7 +723,9 @@ mod tests {
                 None,
             )
             .expect("mixed diagnostic");
-        assert!(reconstruct_diagnostics(mixed, &segments, false).is_err());
+        assert!(
+            reconstruct_diagnostics(mixed, &segments, ComponentText::default(), false).is_err()
+        );
     }
 
     #[test]
@@ -716,8 +759,9 @@ mod tests {
                     None,
                 )
                 .expect("projected diagnostic");
-            let (authored, suppressed) = reconstruct_diagnostics(projected, &segments, false)
-                .expect("non-affine diagnostics are suppressed exactly");
+            let (authored, suppressed) =
+                reconstruct_diagnostics(projected, &segments, ComponentText::default(), false)
+                    .expect("non-affine diagnostics are suppressed exactly");
             assert!(authored.is_empty());
             assert_eq!(suppressed, 1);
         }

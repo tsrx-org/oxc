@@ -12,11 +12,12 @@ use std::{
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 use oxc_adapter::{
-    DynamicTagContract, FormatOptions as EngineFormatOptions, FormatRequest, SourceKind,
+    DynamicTagContract, FormatError as EngineFormatError, FormatOptions as EngineFormatOptions,
+    FormatRequest, SourceKind,
 };
 use serde::Deserialize;
 use serde_json::Value;
-use tsrx_syntax::{lift_formatted, project_for_format, scan_for_parser};
+use tsrx_syntax::{copied_renders_type, lift_formatted, project_for_format, scan_for_parser};
 
 pub use error::{ConfigScope, FormatError, GlobField};
 pub use oxc_adapter::OXC_REVISION;
@@ -713,7 +714,14 @@ fn format_once(
         }),
         options: options.map(|options| &options.engine),
         tsrx: true,
-    })?;
+    });
+    if matches!(engine, Ok(_) | Err(EngineFormatError::Parse { .. }))
+        && let Some(error) =
+            copied_renders_type(source, &overlay, engine.is_ok(), oxc_adapter::parses_projection)
+    {
+        return Err(error.into());
+    }
+    let engine = engine?;
     timings.parse_ns = engine.timings.parse_ns;
     timings.format_ns = engine.timings.format_ns;
 
@@ -1090,6 +1098,46 @@ mod tests {
         let second = format_text(Path::new("App.tsrx"), &first.code).unwrap();
         assert_eq!(second.code, first.code);
         assert!(!second.changed);
+    }
+
+    #[test]
+    fn component_syntax_is_refused_and_never_printed_as_something_else() {
+        for (source, offset, construct) in [
+            ("export component Foo() @{ <a /> }", 7, "`component` declaration"),
+            ("type A = renders? B;", 9, "`renders` type"),
+            ("x = a as renders* B;", 9, "`renders` type"),
+            ("class A { b: renders (C) }", 13, "`renders` type"),
+            // OXC reads these as something else: a property and a call signature, and two
+            // comparisons.
+            ("type A = { b: renders (C) };", 14, "`renders` type"),
+            ("f<renders (B | C)>(d);", 2, "`renders` type"),
+            // The first word is a name, whichever order the two come in.
+            ("x = renders(a); type A = { b: renders (C) };", 30, "`renders` type"),
+            ("type A = { b: renders (C) }; x = renders(a);", 14, "`renders` type"),
+            ("x = renders(a); type A = renders (B)", 25, "`renders` type"),
+        ] {
+            let error = format_text(Path::new("App.tsrx"), source).unwrap_err();
+            assert_eq!(
+                error.to_string(),
+                format!("unsupported TSRX {construct} at byte {offset}"),
+                "{source:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn component_and_renders_format_as_names() {
+        let source = concat!(
+            "import component, { type renders } from \"a\";\n",
+            "component(renders(a));\n",
+            "const c = a ? renders(b) : component;\n",
+            "const d = { a: renders(b), renders(e) {} };\n",
+            "type A = component | renders;\n",
+            "type B = A extends renders ? 1 : 2;\n",
+            "for (let i = 0; i < renders(a) || b > c; i++) {}\n",
+        );
+        let formatted = format_text(Path::new("App.tsrx"), source).unwrap();
+        assert_eq!(formatted.code, source);
     }
 
     #[test]
