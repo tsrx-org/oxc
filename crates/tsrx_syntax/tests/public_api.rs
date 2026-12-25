@@ -158,6 +158,36 @@ fn type_projection_ends_each_function_body_with_its_return() {
     assert!(!lint.source().contains("return null as any"), "{}", lint.source());
 }
 
+/// The type lane writes a `return`, a loop's bindings, and an attribute's name that the syntax-lint
+/// lane doesn't, so the same authored code is at other offsets in the two.
+#[test]
+fn a_range_of_the_type_projection_is_found_in_the_lint_projection() {
+    let source = concat!(
+        "const Row = ({ title }) => @{ <b {title}>café</b> };\n",
+        "function View(props) @{\n",
+        "  <ul>@for (const item of props.items; index i; key item.id) { <Row title={i} /> }</ul>\n",
+        "}\n",
+        "const last = 1;\n",
+    );
+    let overlay = scan_for_parser(source).unwrap();
+    let types = project_for_types(source, &overlay).unwrap();
+    let lint = project_for_lint(source, &overlay).unwrap();
+    for code in ["{ title }", "café", "props.items", "item.id", "{i}", "</ul>", "const last = 1;"]
+    {
+        let start = u32::try_from(types.source().find(code).unwrap()).unwrap();
+        let end = start + u32::try_from(code.len()).unwrap();
+        let authored = types.map_range(start..end).unwrap();
+        let range = lint.project_range(&authored).unwrap();
+        assert_eq!(&lint.source()[range.start as usize..range.end as usize], code);
+        assert_eq!(
+            lint.project_range(&(authored.start..authored.start)),
+            Some(range.start..range.start)
+        );
+    }
+    let dropped = u32::try_from(source.find("@{").unwrap()).unwrap();
+    assert_eq!(lint.project_range(&(dropped..dropped + 1)), None);
+}
+
 /// TypeScript reports a run of unreachable statements as one range, which after an authored
 /// `return` takes in the synthetic return too. The range keeps its authored part.
 #[test]

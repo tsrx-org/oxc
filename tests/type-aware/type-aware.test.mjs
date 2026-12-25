@@ -40,6 +40,7 @@ const componentApp = join(componentRoot, "App.tsx");
 const componentSyntaxRoot = join(root, "tests/fixtures/type-aware/component-syntax");
 const consistentReturnRoot = join(root, "tests/fixtures/type-aware/consistent-return");
 const consistentReturnSource = join(consistentReturnRoot, "View.tsrx");
+const disableCommentsRoot = join(root, "tests/fixtures/type-aware/disable-comments");
 const unreachableEndRoot = join(root, "tests/fixtures/type-aware/unreachable-end");
 const unreachableEndSource = join(unreachableEndRoot, "View.tsrx");
 
@@ -394,6 +395,24 @@ test("unreachable-code reports cover authored statements and never the body's ow
     0,
     result.stdout,
   );
+});
+
+// The type lane's projection has a `return` at the end of each `@{` body, and other code the syntax
+// lane's doesn't, so the comments the syntax lane read are at other offsets there.
+test("disable comments cover type-aware reports after `@{` bodies", async () => {
+  const source = await readFile(join(disableCommentsRoot, "View.tsrx"), "utf8");
+  const result = await run(disableCommentsRoot, ["--format=json", "--type-aware", "View.tsrx"]);
+
+  assert.equal(result.code, 1, result.stderr || result.stdout);
+  const bytes = Buffer.from(source);
+  const reported = parseJson(result).diagnostics.map(({ rule, labels }) => {
+    const line = bytes.subarray(0, labels.at(-1).span.offset).toString().split("\n").length;
+    return `${line} ${rule}`;
+  });
+  const uncovered = source
+    .split("\n")
+    .flatMap((line, index) => (/await 1\b(?!`)/.test(line) ? [`${index + 1} await-thenable`] : []));
+  assert.deepEqual(reported.sort(), uncovered.sort(), result.stdout);
 });
 
 // Issue #223. A `.tsrx` module only reaches tsgolint as an in-memory

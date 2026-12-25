@@ -43,9 +43,7 @@ pub(crate) fn run_type_protocol(
                     serde_json::from_slice(&frame.payload).map_err(|error| {
                         TsgolintError::InvalidDiagnosticFrame { detail: error.to_string() }
                     })?;
-                if let Some(diagnostic) =
-                    protocol_diagnostic(message, &prepared.severities, &prepared.directives)
-                {
+                if let Some(diagnostic) = protocol_diagnostic(message, &prepared.severities) {
                     diagnostics.push(diagnostic);
                 }
             }

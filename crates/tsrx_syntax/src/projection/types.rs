@@ -16,9 +16,9 @@ use super::{
 
 /// Builds the Rust-native TypeScript-Go projection.
 ///
-/// Synthetic helpers are declared after the projected module. Keeping the declarations at the end
-/// preserves every authored/scaffold offset shared with the normal syntax-lint projection, which
-/// lets one OXC parse supply disable-directive spans without a second parser pass.
+/// Synthetic helpers are declared after the projected module. Code before them can still be at
+/// another offset than in the syntax-lint projection, which has no `return` at the end of a body
+/// `@{ … }`, for one. [`crate::MappedProjection::project_range`] finds an authored range there.
 /// A base [`crate::scan`] overlay is upgraded for compatibility; hot paths
 /// should pass [`crate::scan_for_parser`] output.
 ///

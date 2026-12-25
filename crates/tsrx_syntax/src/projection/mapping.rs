@@ -2,7 +2,7 @@ use std::ops::Range;
 
 use crate::{
     model::ByteSpan,
-    projection_view::{ProjectionSegment, ProjectionView, map_endpoint},
+    projection_view::{ProjectionSegment, ProjectionView, map_endpoint, project_authored_start},
 };
 
 /// Legal TSX plus an affine map for ranges copied byte-for-byte from authored TSRX.
@@ -131,6 +131,19 @@ impl MappedProjection {
     #[must_use]
     pub fn map_fix_range(&self, range: Range<u32>) -> Option<Range<u32>> {
         self.map_range_with(range, true)
+    }
+
+    /// Where this projection has an authored range, for a source without components.
+    ///
+    /// Only its first and last bytes have to be copied source.
+    #[must_use]
+    pub fn project_range(&self, authored: &Range<u32>) -> Option<Range<u32>> {
+        let start = project_authored_start(&self.segments, authored.start)?;
+        if authored.is_empty() {
+            return Some(start..start);
+        }
+        let last = project_authored_start(&self.segments, authored.end - 1)?;
+        Some(start..last + 1)
     }
 
     fn map_range_with(&self, range: Range<u32>, require_fixable: bool) -> Option<Range<u32>> {
